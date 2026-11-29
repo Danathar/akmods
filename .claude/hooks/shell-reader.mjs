@@ -104,7 +104,60 @@ export function tokenize(input) {
     // `g@\<newline>(i)t` in a command string is the group `g@(i)t`.
     const joined = input.replace(/\\\n/g, '');
     if (joined !== input && EXTGLOB_OPEN.test(joined)) segments.push(...readSegments(extglobAsStar(joined)));
+    const arithmetic = arithmeticAsText(input);
+    if (arithmetic !== input) segments.push(...readSegments(arithmetic));
     return segments;
+}
+
+/**
+ * The command line with every `#` and `<<` inside a `(( ... ))` arithmetic
+ * command blanked out, at the same length. Inside `((` a `#` is a base
+ * (`16#ff`) or a syntax error, never a comment, and `<<` is a left shift,
+ * never a here-document, so bash runs the commands after `((#)); ` and after
+ * `(( y = 1 <<E ))`. Reading either as a comment or a here-document drops the
+ * rest of the line, or the lines up to `E`, from the guard's view. The ones
+ * reading the original line still run too, and an arithmetic command found
+ * where there is none only reads more, which can only refuse more.
+ * `$((` is left alone: closeParen() reads it as a substitution body.
+ */
+export function arithmeticAsText(input) {
+    if (!input.includes('((')) return input;
+    const out = input.split('');
+    let quote = null;
+    let i = 0;
+    while (i < input.length) {
+        const c = input[i];
+        if (quote) {
+            if (c === '\\' && quote === '"') i++;
+            else if (c === quote) quote = null;
+            i++;
+        } else if (c === '\\') {
+            i += 2;
+        } else if (c === "'" || c === '"') {
+            quote = c;
+            i++;
+        } else if (c === '(' && input[i + 1] === '(' && input[i - 1] !== '$') {
+            let depth = 2;
+            let q = null;
+            i += 2;
+            while (i < input.length && depth > 0) {
+                const d = input[i];
+                if (q) {
+                    if (d === '\\' && q === '"') i++;
+                    else if (d === q) q = null;
+                } else if (d === '\\') i++;
+                else if (d === "'" || d === '"') q = d;
+                else if (d === '(') depth++;
+                else if (d === ')') depth--;
+                else if (d === '#') out[i] = ' ';
+                else if (d === '<' && input[i + 1] === '<') out[i + 1] = ' ';
+                i++;
+            }
+        } else {
+            i++;
+        }
+    }
+    return out.join('');
 }
 
 // Claude Code runs a command line by line, so a `shopt -s extglob` (or a shell
@@ -403,6 +456,14 @@ const WORD_BREAK = ' \t\n;&|()<>';
  * opens no quote). A comment runs nothing; it is walked to refuse more.
  */
 export function walkExpanded(input, visit) {
+    walkOne(input, visit);
+    // Also walked as tokenize() reads it: `(( y = 1 <<E ))` starts no here-document.
+    const arithmetic = arithmeticAsText(input);
+    if (arithmetic !== input) walkOne(arithmetic, visit);
+}
+
+/** One walk of walkExpanded(), over the line exactly as given. */
+function walkOne(input, visit) {
     let inSingle = false;
     let inDouble = false;
     let wordStart = true;

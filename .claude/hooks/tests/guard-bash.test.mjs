@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expandWrapperOptions, globMatches, tokenize } from '../shell-reader.mjs';
+import { arithmeticAsText, expandWrapperOptions, globMatches, tokenize } from '../shell-reader.mjs';
 import { startState } from '../guard-bash.mjs';
 
 const HOOK = fileURLToPath(new URL('../guard-bash.mjs', import.meta.url));
@@ -403,6 +403,10 @@ const allowed = [
     "echo '# it' # it's\ngit log -1",
     'x=${line%% #*}; git status',
     '(( n = 1 << 2 ))\ngit status',
+    // inside (( )) a # is a base and << a shift, so neither hides a later command;
+    // a plain line holding (( )) still runs
+    '(( x = 16#ff )); git status',
+    "(( n = 1 << 2 )) # it's\ngit status",
 ];
 
 // [command, fragment that must appear (case-insensitive) in stderr]
@@ -606,6 +610,11 @@ const blocked = [
     [': $(( XDG_CONFIG_HOME = 1 )); git log -p -1', 'changes where git reads its global config'],
     ['echo "$(( PATH = 1 ))"; git log -1', 'changes where git reads its global config'],
     ['cat <<EOF\n$(( PATH = 1 ))\nEOF\ngit log -1', 'changes where git reads its global config'],
+    // inside (( )) a # is no comment and << no here-document, so the commands after them run
+    ['((#)); git log --output=x -1', 'writes a file'],
+    ["(( y = 1 <<E ))\necho 'x\nE\n' ; git push --force", 'force push'],
+    ["(( y = 1 <<E ))\necho 'x\nE\n' ; echo $(git push --force)", 'force push'],
+    ["(( y = 1 <<E ))\necho 'x\nE\n' ; (( PATH = 1 )); git log -1", 'changes where git reads its global config'],
     // naming a repository is what safe.bareRepository=explicit allows, so a bare folder a branch planted
     // is used when named; --work-tree makes git read tracked paths from another directory
     ['git --git-dir=evil log -p', 'named repository'],
@@ -1548,6 +1557,18 @@ test('tokenize adds an extglob reading only for a group, and a joined one only f
 
 // env -S / --split-string takes the next word whole (#305); listing it as a
 // flag split the string into a fake cluster of short options.
+test('arithmeticAsText blanks # and << only inside a (( )) arithmetic command', () => {
+    assert.equal(arithmeticAsText('git status # x'), 'git status # x');
+    assert.equal(arithmeticAsText('((#)); git log'), '(( )); git log');
+    assert.equal(arithmeticAsText('(( y = 1 <<E ))\nx'), '(( y = 1 < E ))\nx');
+    assert.equal(arithmeticAsText('(( (1) )) # c'), '(( (1) )) # c');
+    // $(( is a substitution body, and quoted text is data
+    assert.equal(arithmeticAsText('echo $(( 1 <<E ))'), 'echo $(( 1 <<E ))');
+    assert.equal(arithmeticAsText("echo '((#'"), "echo '((#'");
+    // an arithmetic command no )) closes is blanked to the end of the line
+    assert.equal(arithmeticAsText('(( 1 <<E\n#'), '(( 1 < E\n ');
+});
+
 test('expandWrapperOptions keeps the value of env --split-string as one word', () => {
     assert.deepEqual(expandWrapperOptions('env', ['env', '--split-string', '-i git log -p']),
         ['env', '--split-string', '-i git log -p']);
