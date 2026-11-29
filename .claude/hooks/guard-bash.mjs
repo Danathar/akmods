@@ -128,6 +128,17 @@
 //       sub/justfile, and `--justfile Justfile`, `node --test .claude/hooks/tests`
 //       and `bats tests/unit` name files relative to it: the pre-approved forms
 //       would run another directory's code. Run them from the checkout root.
+//   C2  git after a directory change that may leave the checkout: cd or
+//       pushd to anything but one literal directory that is the checkout or
+//       under it (a bare cd, `cd -`, an option, a `..` part, `~`, `$`, a
+//       backtick or glob, a relative name while CDPATH is set, a second change
+//       in the same command line), every popd and `eval cd`, wherever the
+//       change stands (after `;`, `&&`, `if`, `do`, `!`, in a subshell), and
+//       env -C, chroot, nsenter, `unshare --wd|--root`, `find -execdir` and
+//       `git -C DIR` outside the checkout. Outside any repository `git diff`
+//       falls back to --no-index and reads two plain files, so
+//       `cd /tmp && git diff -- x .env` printed /tmp/.env while both operands
+//       looked like paths in the tree. `cd tests && git log` still runs.
 //   Signing material
 //   K1  Writes (redirect, tee, cp, mv, install, ln, truncate, rsync, dd of=,
 //       openssl -out/-keyout (also -out=FILE), sed -i, curl -o/--output-dir,
@@ -937,6 +948,91 @@ function refuseMovedCwd(what) {
     );
 }
 
+/** C2: git after a directory change that may leave the checkout. */
+function refuseLeftCheckout(what) {
+    return block(
+        `Blocked: \`${what}\` after a directory change that may leave this checkout (cd or pushd to a path that is ` +
+            'not a literal directory inside it, popd, env -C, git -C, chroot, nsenter, unshare --wd, find -execdir). ' +
+            'Outside any repository `git diff` falls back to --no-index and reads plain files, and every operand ' +
+            'check here reads paths against the checkout. Run git from the checkout, or cd only to a literal ' +
+            'directory inside it (`cd tests`).'
+    );
+}
+
+// A directory spelled with no character the shell expands or splits: no `$`,
+// backtick, `~`, glob, brace, quote leftover or space.
+const LITERAL_DIR = /^[\w@%+=:,./-]+$/;
+
+/**
+ * C2: true when `dir`, read from `base`, is the checkout or a directory under
+ * it. It must be a literal path with no `..` part that exists now; symlinks
+ * are resolved, so a committed link that points out of the tree leaves it.
+ */
+function staysInCheckout(dir, base = ROOT) {
+    if (!LITERAL_DIR.test(dir) || dir.startsWith('-') || dir.startsWith('+')) return false;
+    if (dir.split('/').includes('..')) return false;
+    let root;
+    let real;
+    try {
+        root = realpathSync(ROOT);
+        real = realpathSync(resolve(base, dir));
+    } catch {
+        return false;
+    }
+    const rel = relative(root, real);
+    return rel === '' || (rel !== '..' && !rel.startsWith('../') && !rel.startsWith('/'));
+}
+
+/**
+ * C2: for a segment that changesDirectory() reports, true unless it is cd or
+ * pushd with one operand that stays in the checkout. `relativeOk` is false
+ * when the directory the change starts from is not known to be the checkout
+ * root (an earlier change in the line, or one around this command string),
+ * and `cdpath` when bash may search CDPATH for a relative name.
+ */
+function dirChangeLeaves(words, relativeOk, cdpath) {
+    let k = 0;
+    while (k < words.length) {
+        const x = words[k];
+        if (x === 'function') k += 2;
+        else if (isAssignment(x) || KEYWORDS.has(x) || WRAPPERS.has(basename(x)) || x.startsWith('-')) k++;
+        else break;
+    }
+    // popd, eval, an expanded or wildcard name, a path to a program named cd.
+    if (words[k] !== 'cd' && words[k] !== 'pushd') return true;
+    const operands = words.slice(k + 1);
+    if (operands.length !== 1) return true;
+    const [dir] = operands;
+    if (!dir.startsWith('/')) {
+        if (!relativeOk) return true;
+        if (cdpath && dir !== '.' && !dir.startsWith('./')) return true;
+    }
+    return !staysInCheckout(dir);
+}
+
+/**
+ * C2: the first `git -C DIR` value that may leave the checkout, or null. Each
+ * -C is read from the one before it, as git does; an empty value changes
+ * nothing. After an earlier directory change only an absolute DIR can be read.
+ */
+function gitChdirLeaves(args, moved) {
+    let base = ROOT;
+    for (let i = 0; i < args.length && args[i].startsWith('-'); i++) {
+        const a = args[i];
+        if (a === '-C') {
+            const dir = args[++i] ?? '';
+            if (dir === '') continue;
+            if ((moved && !dir.startsWith('/')) || !staysInCheckout(dir, base)) return dir;
+            base = resolve(base, dir);
+        } else if (/^-C./.test(a)) {
+            return a.slice(2);
+        } else if (GIT_GLOBAL_OPTIONS_WITH_VALUE.includes(a)) {
+            i++;
+        }
+    }
+    return null;
+}
+
 /** `distrobox enter`, `toolbox run|enter`: the real container, always refused; `distrobox-host-exec cmd`: cmd is analysed as running for real. */
 function checkContainerEnter(cmd, args, state) {
     const sub = args.find((a) => !a.startsWith('-'));
@@ -1532,13 +1628,15 @@ function checkXargsCerts(cmd, args, words, cwdInCerts = false) {
  * each file found, which may be fetch-kernel.sh or a build_files/ script, so
  * the command is checked a second time as if {} named one (H2).
  */
-function checkFindExec(args, state, moved) {
+function checkFindExec(args, state, moved, left) {
     for (let i = 0; i < args.length; i++) {
         if (!FIND_EXEC.includes(args[i])) continue;
         let end = i + 1;
         while (end < args.length && args[end] !== ';' && !(args[end] === '+' && args[end - 1] === '{}')) end++;
         const inner = args.slice(i + 1, end);
-        const st = () => Object.assign(Object.create(state), moved || args[i].endsWith('dir') ? { cwdMoved: true } : {});
+        // -execdir and -okdir run it in the folder of each file found (C1, C2).
+        const dir = args[i].endsWith('dir');
+        const st = () => Object.assign(Object.create(state), moved || dir ? { cwdMoved: true, cwdLeft: left || dir } : {});
         const r = checkSegment(inner, st());
         if (r) return r;
         if (inner.some((x) => x.includes('{}')) && checkSegment(inner.map((x) => x.replaceAll('{}', 'fetch-kernel.sh')), st())) {
@@ -1635,6 +1733,8 @@ function checkSegment(words, state) {
     let xargsFed = false;
     // C1: the working directory may differ from the checkout root.
     let moved = Boolean(state.cwdMoved);
+    // C2: ...and may be outside the checkout.
+    let left = Boolean(state.cwdLeft);
     for (;;) {
         while (w.length && (isAssignment(w[0]) || KEYWORDS.has(w[0]) || w[0] === 'function' || w[0] === 'coproc')) {
             if (isAssignment(w[0])) {
@@ -1682,7 +1782,7 @@ function checkSegment(words, state) {
                 const a = w[k];
                 if (isAssignment(a)) continue;
                 if (!a.startsWith('-')) break; // first word of the wrapped command
-                if (a === '-C' || a === '--chdir' || /^-C./.test(a) || a.startsWith('--chdir=')) moved = true;
+                if (a === '-C' || a === '--chdir' || /^-C./.test(a) || a.startsWith('--chdir=')) moved = left = true;
                 // T6: `env -u GIT_CONFIG_COUNT git ...` removes the GIT_CONFIG_*
                 // settings env (.claude/settings.json) for the command it runs.
                 const unsetName =
@@ -1715,7 +1815,7 @@ function checkSegment(words, state) {
                 if (script === null) continue;
                 // Check the string on its own, then as the head of the command
                 // that still has the remaining words appended.
-                const st = moved ? Object.assign(Object.create(state), { cwdMoved: true }) : state;
+                const st = moved ? Object.assign(Object.create(state), { cwdMoved: true, cwdLeft: left }) : state;
                 const alone = checkCommand(script, st);
                 if (alone) return alone;
                 const head = tokenize(script).flat();
@@ -1745,12 +1845,12 @@ function checkSegment(words, state) {
         if (idx === -1) return null;
         // C1: chroot changes to its new root, nsenter can enter another mount
         // namespace or working directory, unshare -w/--wd/-R/--root moves too.
-        if (cmd === 'chroot' || cmd === 'nsenter') moved = true;
-        if (cmd === 'unshare' && w.slice(1, idx).some((a) => /^(?:-[wR]|--wd|--root)(?:=|$)|^-[wR]./.test(a))) moved = true;
+        if (cmd === 'chroot' || cmd === 'nsenter') moved = left = true;
+        if (cmd === 'unshare' && w.slice(1, idx).some((a) => /^(?:-[wR]|--wd|--root)(?:=|$)|^-[wR]./.test(a))) moved = left = true;
         // `watch CMD...` joins its words and runs them with `sh -c` (with -x it runs
         // them directly; the words are also looked through below, so both readings
         // are checked). `flock FILE -c CMD` runs CMD with `sh -c`.
-        const inner = () => Object.assign(Object.create(state), moved ? { cwdMoved: true } : {});
+        const inner = () => Object.assign(Object.create(state), moved ? { cwdMoved: true, cwdLeft: left } : {});
         if (cmd === 'watch') {
             const r = checkCommand(w.slice(idx).join(' '), inner());
             if (r) return r;
@@ -1783,7 +1883,7 @@ function checkSegment(words, state) {
     // Nested analysis (`bash -c '...'`, `eval`) sees the same exported state, but
     // anything it exports stays inside it, as in a real subshell.
     // A directory change (env -C) carries into it.
-    const nested = (extra = {}) => Object.assign(Object.create(state), moved ? { cwdMoved: true } : {}, extra);
+    const nested = (extra = {}) => Object.assign(Object.create(state), moved ? { cwdMoved: true, cwdLeft: left } : {}, extra);
 
     // T6: `export -n NAME` and `declare +x NAME` un-export NAME, and an operand
     // that assigns (`declare GIT_CONFIG_COUNT=0`, `readonly ...`) overwrites it.
@@ -1848,12 +1948,19 @@ function checkSegment(words, state) {
     }
     if (cmd === 'git') {
         const refusal = checkGit(args, inlineEnv, state.exportedEnv ?? {});
-        if (refusal || !state.envCleared) return refusal;
-        return block(
-            'Blocked: `env -i` (`--ignore-environment`, a lone `-`) and `exec -c` run git without the GIT_CONFIG_* ' +
-                'settings env in .claude/settings.json that stops a committed repository folder from running a ' +
-                'program. Run git without clearing the environment.'
-        );
+        if (refusal) return refusal;
+        if (state.envCleared) {
+            return block(
+                'Blocked: `env -i` (`--ignore-environment`, a lone `-`) and `exec -c` run git without the GIT_CONFIG_* ' +
+                    'settings env in .claude/settings.json that stops a committed repository folder from running a ' +
+                    'program. Run git without clearing the environment.'
+            );
+        }
+        // C2: the operand checks read paths against the checkout, and outside
+        // any repository `git diff A B` is a plain-file read of both.
+        if (left || state.cwdLeft) return refuseLeftCheckout(`git ${args.join(' ')}`);
+        const dir = gitChdirLeaves(args, moved);
+        return dir === null ? null : refuseLeftCheckout(`git -C ${dir}`);
     }
     if (cmd === 'node' || cmd === 'nodejs') {
         const r = checkNode(cmd, args, { ...(state.exportedEnv ?? {}), ...inlineEnv });
@@ -1863,7 +1970,7 @@ function checkSegment(words, state) {
     if (cmd === 'source' || cmd === '.') {
         return args.some(isHostScript) ? blockHostScript(`Sourcing ${args.find(isHostScript)}`) : null;
     }
-    if (cmd === 'find') return checkFindExec(args, state, moved);
+    if (cmd === 'find') return checkFindExec(args, state, moved, left);
     if (SHELLS.has(cmd)) {
         // `bash -n` is pre-approved in .claude/settings.json because -n parses a
         // script without running it, but a later `+n` or `+o noexec` turns -n off
@@ -1971,7 +2078,13 @@ export function checkCommand(command, state = {}) {
     // `( cd DIR && ... )` ends at the `)` but is not tracked as a scope: fail
     // closed rather than follow subshell nesting and execution order.
     const segments = tokenize(command);
-    if (segments.some(changesDirectory)) state.cwdMoved = true;
+    const moves = segments.filter(changesDirectory);
+    // C2: a relative target is read from the checkout root only when nothing
+    // has moved the shell before it: one change, in a line not already moved.
+    const relativeOk = !state.cwdMoved && moves.length === 1;
+    const cdpath = Boolean(process.env.CDPATH) || command.includes('CDPATH');
+    if (moves.some((s) => dirChangeLeaves(s, relativeOk, cdpath))) state.cwdLeft = true;
+    if (moves.length) state.cwdMoved = true;
     // K1: a directory change into certs/ makes every relative write target in the line one under certs/.
     if (segments.some((s) => changesDirectory(s) && s.some((x) => /(^|\/)certs(\/|$)/.test(x)))) state.cwdInCerts = true;
     for (const name of arithmeticNames(command)) {

@@ -1,6 +1,6 @@
 // Tests for .claude/hooks/guard-bash.mjs. Each case spawns the hook exactly as
 // Claude Code does: JSON on stdin, decision from the exit code (0 allow, 2
-// block) and stderr. One block case per rule (G1-G5, T1-T5, N1, H1-H6, L1, C1, K1 in
+// block) and stderr. One block case per rule (G1-G5, T1-T5, N1, H1-H6, L1, C1-C2, K1 in
 // the hook's header), each next to the allowed counterpart that must keep
 // working.
 import { test } from 'node:test';
@@ -129,6 +129,18 @@ const allowed = [
     'cd sub && node --version',
     'eval echo cd; just --evaluate',
     'echo $HOME; just --evaluate',
+    // C2: git after a change to a literal directory inside the checkout.
+    'cd tests && git log -1',
+    'cd ./docs; git status',
+    'if cd tests; then git log -1; fi',
+    '(cd build_files && git log -1)',
+    `cd ${ROOT} && git status`,
+    'cd .claude/hooks && echo "$(git log -1)"',
+    'git -C tests log -1',
+    'git -C . status',
+    'git -C tests -C unit log -1',
+    'cd /tmp && ls',
+    'echo cd /tmp; git log -1',
     // Packed and abbreviated wrapper options still reach the command they wrap.
     'env -iu X just --evaluate',
     'env -a X ls',
@@ -368,7 +380,7 @@ const allowed = [
     "env --split-string 'git log -1'",
     "env --split 'git log -1'",
     // T7: reading HOME or PATH, or setting another name, changes nothing git reads.
-    'cd "$HOME" && git status',
+    'echo "$HOME" && git status',
     'echo "$PATH"',
     'TZ=UTC; git log -1',
     'TZ=UTC git log -1',
@@ -720,6 +732,42 @@ const blocked = [
     ['env -iCsub just --evaluate', 'after a directory change'],
     ['env --ch sub just --evaluate', 'after a directory change'],
     ['env --chdi=sub just --evaluate', 'after a directory change'],
+    // --- C2: git after a directory change that may leave the checkout ---
+    ['cd /tmp && git diff -- x .env', 'may leave this checkout'],
+    ['cd /tmp; git diff -- x .env', 'may leave this checkout'],
+    ['(cd /tmp && git diff -- x .env)', 'may leave this checkout'],
+    ['pushd /tmp && git diff -- x .env', 'may leave this checkout'],
+    ['cd && git diff -- .netrc .env', 'may leave this checkout'],
+    ['cd "$HOME" && git status', 'may leave this checkout'],
+    ['cd ~ && git status', 'may leave this checkout'],
+    ['cd - && git status', 'may leave this checkout'],
+    ['cd .. && git log -1', 'may leave this checkout'],
+    ['cd tests/.. && git log -1', 'may leave this checkout'],
+    ['cd -P tests && git log -1', 'may leave this checkout'],
+    ['cd no-such-dir && git log -1', 'may leave this checkout'],
+    ['cd t* && git log -1', 'may leave this checkout'],
+    ['popd && git log -1', 'may leave this checkout'],
+    ['pushd +1 && git log -1', 'may leave this checkout'],
+    ['builtin cd /tmp && git log -1', 'may leave this checkout'],
+    ['eval cd tests; git log -1', 'may leave this checkout'],
+    ['cd tests; cd unit; git log -1', 'may leave this checkout'],
+    ['CDPATH=/tmp; cd tests && git log -1', 'may leave this checkout'],
+    ['if cd /tmp; then git diff -- x .env; fi', 'may leave this checkout'],
+    ['for d in /tmp; do cd "$d"; git diff -- x .env; done', 'may leave this checkout'],
+    ['! cd /tmp || git diff -- x .env', 'may leave this checkout'],
+    ['cd /tmp && echo "$(git diff -- x .env)"', 'may leave this checkout'],
+    ["cd /tmp && bash -c 'git diff -- x .env'", 'may leave this checkout'],
+    ['env -C /tmp git diff -- x .env', 'may leave this checkout'],
+    ['env --chdir=/tmp git diff -- x .env', 'may leave this checkout'],
+    ["env -C /tmp bash -c 'git diff -- x .env'", 'may leave this checkout'],
+    ['chroot / git log -1', 'may leave this checkout'],
+    ['unshare -w /tmp git log -1', 'may leave this checkout'],
+    ['find /tmp -maxdepth 0 -execdir git diff -- x .env \\;', 'may leave this checkout'],
+    ['git -C /tmp diff -- x .env', 'may leave this checkout'],
+    ['git -C .. log -1', 'may leave this checkout'],
+    ['git -C "$HOME" log -1', 'may leave this checkout'],
+    ['git -C tests -C ../.. log -1', 'may leave this checkout'],
+    ['cd tests && git -C unit log -1', 'may leave this checkout'],
     // --- wrapper options as getopt reads them: a packed (`-iu X`) or
     // abbreviated (`--uns X`) option's value is not the wrapped command ---
     ['env -iu X ./fetch-kernel.sh', 'installs packages'],
@@ -1272,7 +1320,8 @@ const blocked = [
     ['{c..c}d sub && just --evaluate', 'directory change'],
     // extended glob groups, read both as written and as `*` (`shopt -s extglob`)
     ['/usr/bin/g@(i)t push --force origin main', 'force'],
-    ['@(git) push --force origin main', 'spell the command name out'],
+    // read as `*` the group could be `cd`, so C2 refuses the `git` it leaves first
+    ['@(git) push --force origin main', 'directory change'],
     ['s+(u)do id', 'privilege escalation'],
     ['setarch x86_64 g@(i)t push --force origin main', '`setarch` runs a command'],
     ['!(sudo id)', 'privilege escalation'],
