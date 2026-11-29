@@ -1320,7 +1320,8 @@ const blocked = [
     ['{c..c}d sub && just --evaluate', 'directory change'],
     // extended glob groups, read both as written and as `*` (`shopt -s extglob`)
     ['/usr/bin/g@(i)t push --force origin main', 'force'],
-    ['@(git) push --force origin main', 'spell the command name out'],
+    // read as `*` the group could be `cd`, so C2 refuses the `git` it leaves first
+    ['@(git) push --force origin main', 'directory change'],
     ['s+(u)do id', 'privilege escalation'],
     ['setarch x86_64 g@(i)t push --force origin main', '`setarch` runs a command'],
     ['!(sudo id)', 'privilege escalation'],
