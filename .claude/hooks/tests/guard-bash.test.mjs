@@ -6,9 +6,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { arithmeticAsText, expandWrapperOptions, globMatches, tokenize } from '../shell-reader.mjs';
 import { startState } from '../guard-bash.mjs';
@@ -1441,21 +1441,71 @@ for (const [dir, command, refused] of fromCwd) {
     });
 }
 
-test('startState reads cwd against the checkout root only (#287)', () => {
+test('startState reads cwd against the checkout root only (#287, #352)', () => {
+    const moved = { cwdMoved: true };
+    const left = { cwdMoved: true, cwdLeft: true };
     assert.deepEqual(startState(undefined), {});
     assert.deepEqual(startState(''), {});
-    assert.deepEqual(startState(join(ROOT, 'certs', 'production')), { cwdInCerts: true });
-    assert.deepEqual(startState('certs'), { cwdInCerts: true });
-    assert.deepEqual(startState(join(ROOT, 'build_files')), {});
+    assert.deepEqual(startState(join(ROOT, 'certs', 'production')), { ...moved, cwdInCerts: true });
+    assert.deepEqual(startState('certs'), { ...moved, cwdInCerts: true });
+    assert.deepEqual(startState(join(ROOT, 'build_files')), moved);
     assert.deepEqual(startState(ROOT), {});
+    assert.deepEqual(startState('.'), {});
     // a checkout that itself sits under some outer certs/ directory is not affected
     assert.deepEqual(startState('/srv/certs/akmods', '/srv/certs/akmods'), {});
-    assert.deepEqual(startState('/srv/certs', '/srv/certs/akmods'), {});
-    assert.deepEqual(startState('/srv/certs/akmods/certs', '/srv/certs/akmods'), { cwdInCerts: true });
+    assert.deepEqual(startState('/srv/certs', '/srv/certs/akmods'), left);
+    assert.deepEqual(startState('/srv/certs/akmods/certs', '/srv/certs/akmods'), { ...moved, cwdInCerts: true });
     // a certs/ directory outside the checkout is not the checkout's certs/
-    assert.deepEqual(startState('/tmp/certs', '/srv/akmods'), {});
-    assert.deepEqual(startState('/tmp/certs/production', '/srv/akmods'), {});
+    assert.deepEqual(startState('/tmp/certs', '/srv/akmods'), left);
+    assert.deepEqual(startState('/tmp/certs/production', '/srv/akmods'), left);
 });
+
+test('startState reads cwd and the root as real paths (#352)', () => {
+    const base = mkdtempSync(join(tmpdir(), 'guard-cwd-'));
+    try {
+        const real = join(base, 'var', 'home', 'akmods');
+        mkdirSync(join(real, 'docs'), { recursive: true });
+        symlinkSync(join(base, 'var', 'home'), join(base, 'home'));
+        const viaLink = join(base, 'home', 'akmods');
+        assert.deepEqual(startState(viaLink, real), {});
+        assert.deepEqual(startState(real, viaLink), {});
+        assert.deepEqual(startState(join(viaLink, 'docs'), real), { cwdMoved: true });
+    } finally {
+        rmSync(base, { recursive: true, force: true });
+    }
+});
+
+// C1 and C2 with the session's directory: an earlier call's `cd docs` is
+// remembered and reported as `cwd`, so the next call's pre-approved just,
+// node --test or bats would run docs/'s files (#352).
+const movedCwd = [
+    // [cwd, command, refused?]
+    [join(ROOT, 'docs'), 'just --evaluate', true],
+    [join(ROOT, 'docs'), 'just --list', true],
+    [join(ROOT, 'docs'), 'node --test .claude/hooks/tests', true],
+    [join(ROOT, 'docs'), 'npx --yes bats@1.11.1 tests/unit', true],
+    [join(ROOT, 'tests'), 'bats tests/unit', true],
+    [join(ROOT, 'docs'), 'git status', false],
+    [join(ROOT, 'docs'), 'git log --oneline -1', false],
+    [join(ROOT, 'docs'), 'ls', false],
+    [ROOT, 'just --evaluate', false],
+    [ROOT, 'node --test .claude/hooks/tests', false],
+    [join(tmpdir(), 'guard-elsewhere'), 'git diff -- x .env', true],
+    [join(tmpdir(), 'guard-elsewhere'), 'git log -1', true],
+    [join(tmpdir(), 'guard-elsewhere'), 'ls', false],
+];
+for (const [cwd, command, refused] of movedCwd) {
+    const where = relative(ROOT, cwd).startsWith('..') ? 'outside the checkout' : relative(ROOT, cwd) || '.';
+    test(`from cwd ${where}: ${refused ? 'blocks' : 'allows'} ${command} (#352)`, () => {
+        const r = run(command, 'Bash', cwd);
+        if (refused) {
+            assert.equal(r.status, 2, `expected block, got ${r.status}`);
+            assert.match(r.stderr, /directory change/);
+        } else {
+            assert.equal(r.status, 0, `expected allow, got ${r.status}: ${r.stderr}`);
+        }
+    });
+}
 
 test('ignores non-Bash tools', () => {
     assert.equal(run('gh pr create', 'Edit').status, 0);

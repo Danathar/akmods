@@ -128,6 +128,8 @@
 //       sub/justfile, and `--justfile Justfile`, `node --test .claude/hooks/tests`
 //       and `bats tests/unit` name files relative to it: the pre-approved forms
 //       would run another directory's code. Run them from the checkout root.
+//       A session whose directory (`cwd`) is not the checkout root counts as
+//       moved, since an earlier call's cd carries over.
 //   C2  git after a directory change that may leave the checkout: cd or
 //       pushd to anything but one literal directory that is the checkout or
 //       under it (a bare cd, `cd -`, an option, a `..` part, `~`, `$`, a
@@ -139,6 +141,8 @@
 //       falls back to --no-index and reads two plain files, so
 //       `cd /tmp && git diff -- x .env` printed /tmp/.env while both operands
 //       looked like paths in the tree. `cd tests && git log` still runs.
+//       A session whose directory (`cwd`) is outside the checkout counts as
+//       having left it.
 //   Signing material
 //   K1  Writes (redirect, tee, cp, mv, install, ln, truncate, rsync, dd of=,
 //       openssl -out/-keyout (also -out=FILE), sed -i, curl -o/--output-dir,
@@ -943,8 +947,9 @@ function refuseMovedCwd(what) {
     return block(
         `Blocked: \`${what}\` after a directory change (cd, pushd, popd, env -C). just finds its justfile from the ` +
             'current directory, and the pre-approved `just`, `node --test` and bats forms name files relative to it, ' +
-            'so from another directory they would evaluate or run that directory\'s code. Run them from the checkout ' +
-            'root, with no cd/pushd/popd in the same command line.'
+            'so from another directory they would evaluate or run that directory\'s code. A cd in an earlier call ' +
+            'counts too: the shell keeps its directory. Run them from the checkout root (cd back to it first), with ' +
+            'no cd/pushd/popd in the same command line.'
     );
 }
 
@@ -2109,16 +2114,28 @@ export function checkCommand(command, state = {}) {
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 /**
- * K1: Claude Code keeps the shell's directory between Bash calls and reports it
- * as `cwd`. A session already inside certs/ writes there with a relative target
- * and no cd in the command line. The cwd is measured from the checkout root, so
- * a checkout that itself sits under some outer certs/ directory is unaffected.
+ * Claude Code keeps the shell's directory between Bash calls and reports it as
+ * `cwd`, so an earlier call's `cd` counts as one in this command line.
+ * K1: a session already inside certs/ writes there with a relative target and
+ * no cd in the command line. C1: a session in any other directory than the
+ * checkout root runs that directory's justfile or tests. C2: a session outside
+ * the checkout runs git outside it. The cwd is measured from the checkout root,
+ * both read as real paths (a `/home` -> `/var/home` link still matches), so a
+ * checkout that itself sits under some outer certs/ directory is unaffected.
  */
 export function startState(cwd, root = ROOT) {
     if (typeof cwd !== 'string' || cwd === '') return {};
-    const rel = relative(root, resolve(root, cwd));
-    if (rel === '..' || rel.startsWith('../')) return {};
-    return /(^|\/)certs(\/|$)/.test(rel) ? { cwdInCerts: true } : {};
+    const real = (p) => {
+        try {
+            return realpathSync(p);
+        } catch {
+            return p;
+        }
+    };
+    const rel = relative(real(root), real(resolve(root, cwd)));
+    if (rel === '..' || rel.startsWith('../') || rel.startsWith('/')) return { cwdMoved: true, cwdLeft: true };
+    if (rel === '') return {};
+    return /(^|\/)certs(\/|$)/.test(rel) ? { cwdMoved: true, cwdInCerts: true } : { cwdMoved: true };
 }
 
 export function main(check = checkCommand, budgetMs = BUDGET_MS) {
