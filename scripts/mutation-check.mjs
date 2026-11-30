@@ -30,8 +30,10 @@
 // timeout reports `cancelled`, which blocks the merge even though the job is
 // advisory. At the budget the Stryker run in progress is killed with its
 // whole process group, the remaining groups are skipped, a notice says the
-// results are incomplete, and the survivors of the groups that finished are
-// reported with the usual exit status. Without the option there is no limit.
+// results are incomplete, and the survivors of the groups that finished, and
+// of the mutants the cut-off group finished (read from Stryker's
+// event-recorder files), are reported with the usual exit status. Without
+// the option there is no limit.
 // Stryker is not a dependency of this repository: CI installs a pinned copy
 // outside the checkout and passes its binary with --stryker. See
 // docs/quality.md.
@@ -201,6 +203,42 @@ export function survivors(report, root = process.cwd()) {
 }
 
 /**
+ * A Stryker JSON report built from the `*-onMutantTested.json` files that
+ * Stryker's event-recorder reporter writes as each mutant finishes, for a run
+ * the time budget cut off before Stryker wrote its own report. Each event
+ * is the mutant as the report schema has it (1-based location, absolute
+ * fileName). A file the kill left half written is skipped.
+ * @param {string} dir the event-recorder directory
+ * @param {string} root repository root, to read the mutated sources
+ * @returns {{report: object, tested: number}}
+ */
+export function partialReport(dir, root = process.cwd()) {
+    const files = {};
+    let tested = 0;
+    if (!existsSync(dir)) return { report: { files }, tested };
+    for (const name of readdirSync(dir).sort()) {
+        if (!name.endsWith('-onMutantTested.json')) continue;
+        let m;
+        try {
+            m = JSON.parse(readFileSync(resolve(dir, name), 'utf8'));
+        } catch {
+            continue;
+        }
+        const key = isAbsolute(m.fileName) ? relative(root, m.fileName) : m.fileName;
+        if (!files[key]) files[key] = { source: readFileSync(resolve(root, key), 'utf8'), mutants: [] };
+        files[key].mutants.push({
+            id: m.id,
+            mutatorName: m.mutatorName,
+            replacement: m.replacement,
+            status: m.status,
+            location: m.location,
+        });
+        tested++;
+    }
+    return { report: { files }, tested };
+}
+
+/**
  * Check the ledger's shape. Every entry names the file, mutator, original and
  * replacement text, and a reason it is accepted.
  * @returns {string[]} problems; empty when the ledger is usable
@@ -260,12 +298,19 @@ export function ledgerEntry(s) {
 
 /**
  * The one-line notice for a run that hit its budget.
- * @param {{minutes: number, cut: string|null, skipped: string[]}} stopped the
- *   budget, the group that was killed mid-run (if any) and the groups never started
+ * @param {{minutes: number, cut: string|null, tested?: number, skipped: string[]}} stopped
+ *   the budget, the group that was killed mid-run (if any) with the number of
+ *   its mutants that finished, and the groups never started
  */
 export function budgetNotice(stopped) {
     const left = [];
-    if (stopped.cut) left.push(`${stopped.cut} was cut off and none of its mutants are counted`);
+    if (stopped.cut) {
+        left.push(
+            stopped.tested
+                ? `${stopped.cut} was cut off and only the ${stopped.tested} mutant(s) it finished are counted`
+                : `${stopped.cut} was cut off and none of its mutants are counted`,
+        );
+    }
     if (stopped.skipped.length) left.push(`${stopped.skipped.join(', ')} not run`);
     return (
         `mutation run stopped at its time budget (${stopped.minutes} min); results are incomplete` +
@@ -388,15 +433,18 @@ const KILL_GRACE_MS = 5000;
 /**
  * Stryker for one group, killed with its process group (the test processes it
  * starts too) if it is still running after `limitMs`.
- * @returns {Promise<{report: object, cut: boolean}>} `cut` when the budget
- *   killed it; none of its mutants are counted then
+ * @returns {Promise<{report: object, cut: boolean, tested?: number}>} `cut`
+ *   when the budget killed it; the report then holds only the `tested`
+ *   mutants that finished before the kill
  */
 async function runStryker(root, bin, run, limitMs) {
     const report = `reports/mutation/${run.name}.json`;
+    const events = `reports/mutation/${run.name}-events`;
     rmSync(resolve(root, report), { force: true });
+    rmSync(resolve(root, events), { recursive: true, force: true });
     console.log(`\n== ${run.name}: mutating ${run.mutate.length} range(s) against \`${run.command}\``);
     for (const m of run.mutate) console.log(`   ${m}`);
-    const env = { ...process.env, MUTATION_TEST_COMMAND: run.command, MUTATION_REPORT: report };
+    const env = { ...process.env, MUTATION_TEST_COMMAND: run.command, MUTATION_REPORT: report, MUTATION_EVENTS: events };
     // With a budget Stryker gets a process group of its own, so that the budget
     // can end it with its test processes. Without one it stays in ours, and
     // Ctrl-C in a terminal stops it as usual.
@@ -436,8 +484,12 @@ async function runStryker(root, bin, run, limitMs) {
     clearTimeout(timer);
     // Children Stryker started may outlive it; end whatever is left of the group.
     if (detached) killGroup('SIGKILL');
-    // Stryker writes its report at the end, so a run that was cut off has none.
-    if (cut) return { report: { files: {} }, cut };
+    // Stryker writes its report at the end, so a run that was cut off has
+    // none; the mutants it finished are in the event-recorder files.
+    if (cut) {
+        const partial = partialReport(resolve(root, events), root);
+        return { report: partial.report, cut, tested: partial.tested };
+    }
     if (status !== 0) fail(`Stryker (${run.name}) exited with ${status ?? signal}`);
     const path = resolve(root, report);
     // Stryker writes no report when the ranges hold no code it can mutate.
@@ -486,7 +538,7 @@ async function main(argv) {
                 const result = await runStryker(opts.root, bin, run, left);
                 reports.push(result.report);
                 if (result.cut) {
-                    stopped = { minutes: opts.budgetMinutes, cut: run.name, skipped: queue.map((r) => r.name) };
+                    stopped = { minutes: opts.budgetMinutes, cut: run.name, tested: result.tested, skipped: queue.map((r) => r.name) };
                     break;
                 }
             }

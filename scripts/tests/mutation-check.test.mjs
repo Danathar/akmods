@@ -10,7 +10,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     HASH_PIN_TESTS,
     HOOK_TESTS,
@@ -23,6 +23,7 @@ import {
     ledgerEntry,
     originalText,
     parseDiff,
+    partialReport,
     planRuns,
     summarize,
     survivors,
@@ -360,6 +361,71 @@ test('survivors of an empty report is empty', () => {
     assert.deepEqual(survivors({ files: {} }), []);
 });
 
+// ------------------------------------------------------------ partial results of a cut-off run
+
+// One event-recorder file per finished mutant, as Stryker writes them:
+// absolute fileName, 1-based lines and columns as in the report schema.
+const event = (root, status, location, extra = {}) => ({
+    id: `${status}-${location.start.line}`,
+    fileName: join(root, 'scripts/a.mjs'),
+    mutatorName: 'EqualityOperator',
+    replacement: 'x >= 0',
+    status,
+    location,
+    ...extra,
+});
+
+test('partialReport turns event-recorder files into a report survivors can read', () => {
+    const dir = layout({ 'scripts/a.mjs': 'function f(x) {\n    return x > 0;\n}\n' });
+    try {
+        const events = join(dir, 'events');
+        mkdirSync(events);
+        writeFileSync(join(events, '00000-onDryRunCompleted.json'), '{}');
+        writeFileSync(join(events, '00001-onMutationTestingPlanReady.json'), '{}');
+        writeFileSync(join(events, '00002-onMutantTested.json'), JSON.stringify(event(dir, 'Survived', at(2, 12, 2, 17))));
+        writeFileSync(join(events, '00003-onMutantTested.json'), JSON.stringify(event(dir, 'Killed', at(2, 12, 2, 17), { replacement: 'x < 0' })));
+        writeFileSync(join(events, '00004-onMutantTested.json'), JSON.stringify(event(dir, 'NoCoverage', at(2, 12, 2, 17), { replacement: 'true' })));
+        // The kill can leave the last file half written.
+        writeFileSync(join(events, '00005-onMutantTested.json'), '{"id":"5","fileN');
+        const { report: r, tested } = partialReport(events, dir);
+        assert.equal(tested, 3);
+        assert.deepEqual(Object.keys(r.files), ['scripts/a.mjs']);
+        assert.deepEqual(
+            survivors(r, dir).map(formatSurvivor),
+            [
+                'scripts/a.mjs:2:12 EqualityOperator (Survived): `x > 0` -> `x >= 0`',
+                'scripts/a.mjs:2:12 EqualityOperator (NoCoverage): `x > 0` -> `true`',
+            ],
+        );
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('partialReport of a missing or empty event directory is empty', () => {
+    const dir = layout({ 'x.txt': '' });
+    try {
+        assert.deepEqual(partialReport(join(dir, 'none'), dir), { report: { files: {} }, tested: 0 });
+        mkdirSync(join(dir, 'events'));
+        assert.deepEqual(partialReport(join(dir, 'events'), dir), { report: { files: {} }, tested: 0 });
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('the Stryker config records each tested mutant where mutation-check.mjs reads it', async () => {
+    const before = process.env.MUTATION_EVENTS;
+    process.env.MUTATION_EVENTS = 'reports/mutation/x-events';
+    try {
+        const { default: config } = await import(`${pathToFileURL(join(ROOT, 'stryker.config.mjs')).href}?events`);
+        assert.ok(config.reporters.includes('event-recorder'), config.reporters.join(','));
+        assert.equal(config.eventReporter.baseDir, 'reports/mutation/x-events');
+    } finally {
+        if (before === undefined) delete process.env.MUTATION_EVENTS;
+        else process.env.MUTATION_EVENTS = before;
+    }
+});
+
 test('survivors sorts by file, then line, then column, and fills a missing replacement', () => {
     const src = 'a(1); b(2);\nc(3); d(4);\n';
     const r = {
@@ -527,6 +593,11 @@ test('budgetNotice names the budget, the group that was cut off and the groups n
         budgetNotice({ minutes: 35, cut: 'hooks', skipped: ['scripts-a', 'scripts-b'] }),
         'mutation run stopped at its time budget (35 min); results are incomplete: ' +
             'hooks was cut off and none of its mutants are counted; scripts-a, scripts-b not run',
+    );
+    assert.equal(
+        budgetNotice({ minutes: 35, cut: 'hooks', tested: 141, skipped: [] }),
+        'mutation run stopped at its time budget (35 min); results are incomplete: ' +
+            'hooks was cut off and only the 141 mutant(s) it finished are counted',
     );
     assert.equal(
         budgetNotice({ minutes: 0.5, cut: null, skipped: ['scripts-a'] }),
@@ -925,6 +996,16 @@ const name = process.env.MUTATION_REPORT.split('/').pop().replace('.json', '');
 const stat = readFileSync('/proc/self/stat', 'utf8');
 appendFileSync('stryker-starts.log', name + ' ' + stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2] + '\\n');
 if (name === process.env.FAKE_HANG) {
+    if (process.env.FAKE_EVENT) {
+        // One mutant finished before the hang, as event-recorder writes it:
+        // on \`t = 1\` in line 2 of the group's script.
+        mkdirSync(process.env.MUTATION_EVENTS, { recursive: true });
+        writeFileSync(process.env.MUTATION_EVENTS + '/00002-onMutantTested.json', JSON.stringify({
+            id: '7', fileName: process.cwd() + '/scripts/' + name.replace('scripts-', '') + '.mjs',
+            mutatorName: 'AssignmentExpression', replacement: 't = 0', status: 'Survived',
+            location: { start: { line: 2, column: 14 }, end: { line: 2, column: 19 } },
+        }));
+    }
     const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
     writeFileSync('child.pid', String(child.pid));
     process.on('SIGTERM', () => {
@@ -1081,6 +1162,20 @@ test('at the budget the running group gets SIGTERM with its child processes, the
         assert.match(r.stdout, /scripts\/aaa\.mjs:2:12 EqualityOperator \(Survived\)/);
         assert.match(readFileSync(summary, 'utf8'), /\*\*mutation run stopped at its time budget/);
         await assertGone(pidIn(dir, 'child.pid'), 'the child process of the killed Stryker run');
+    } finally {
+        killIfAlive(dir, 'child.pid');
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('at the budget the mutants the cut-off group finished are still reported', linuxOnly, () => {
+    const dir = budgetRepo();
+    try {
+        const r = budgetRun(dir, '0.03', { FAKE_HANG: 'scripts-aaa', FAKE_EVENT: '1' });
+        // Before #350 the cut-off group's finished mutants were dropped, so this exited 0.
+        assert.equal(r.status, 1, r.stdout + r.stderr);
+        assert.match(r.stdout, /results are incomplete: scripts-aaa was cut off and only the 1 mutant\(s\) it finished are counted; scripts-tool, scripts-zzz not run/);
+        assert.match(r.stdout, /scripts\/aaa\.mjs:2:14 AssignmentExpression \(Survived\): `t = 1` -> `t = 0`/);
     } finally {
         killIfAlive(dir, 'child.pid');
         rmSync(dir, { recursive: true, force: true });

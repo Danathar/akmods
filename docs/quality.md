@@ -54,8 +54,11 @@ unpinned everywhere. The `mutation` job in `agent-tooling.yml` does that audit o
 - **Time budget:** the job passes `--budget-minutes 35`, so a large change cannot run into the 45 minute job
   timeout, which would end the job as `cancelled` and block the merge (#216). At the budget the Stryker run in
   progress is killed with its test processes, the remaining groups are skipped, and the log, a `::warning::`
-  annotation and the step summary say the results are incomplete; survivors found in the groups that finished
-  are still reported and the exit status is the usual 0 or 1. Without the option there is no limit.
+  annotation and the step summary say the results are incomplete; survivors found in the groups that finished,
+  and among the mutants the cut-off group finished, are still reported and the exit status is the usual 0 or 1.
+  Stryker writes its JSON report only at the end, so the cut-off group's finished mutants come from the files its
+  built-in `event-recorder` reporter writes as each mutant finishes (`reports/mutation/<group>-events/`). Without
+  the option there is no limit.
 - **What to do with a survivor:** add a test that fails on it. If it is equivalent (behaves the same) or
   harmless over-refusal (the guard refuses more, never less), add the printed entry to
   `.mutation-survivors.json` with a real reason. Entries match on file, mutator, original and replacement

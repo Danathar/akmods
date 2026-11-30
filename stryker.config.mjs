@@ -27,8 +27,12 @@ export default {
     concurrency: 4,
     timeoutMS: 60000,
     ignorePatterns: ['/build', '/reports'],
-    reporters: ['clear-text', 'progress', 'json'],
+    // event-recorder writes one file per tested mutant as it finishes, so a
+    // run that the time budget cuts off still leaves the results it got
+    // (mutation-check.mjs reads them from MUTATION_EVENTS).
+    reporters: ['clear-text', 'progress', 'json', 'event-recorder'],
     jsonReporter: { fileName: process.env.MUTATION_REPORT ?? 'reports/mutation/mutation.json' },
+    eventReporter: { baseDir: process.env.MUTATION_EVENTS ?? 'reports/mutation/events' },
     // mutation-check.mjs decides the result from the report and the survivors
     // ledger, so Stryker's own score threshold never fails the run.
     thresholds: { high: 80, low: 60, break: null },
