@@ -28,8 +28,12 @@
  *
  * Requirements checked per agent PR:
  *   linked-issue   GitHub's resolved closingIssuesReferences name an issue of
- *                  Danathar/akmods (body text is not consulted; a missing
- *                  field counts as no link)
+ *                  Danathar/akmods (body text such as `Closes #N` is not
+ *                  consulted; a missing field counts as no link). A PR the
+ *                  Hive App opened may instead say that no issue was filed:
+ *                  a body line outside code fences that starts with
+ *                  `No issue` and gives a reason after a colon, a dash or
+ *                  the word `because`
  *   attribution    body carries an agent marker (see above), so a reader of
  *                  the PR can tell which agent wrote it
  *   human-merge    merged by a human account or by the Hive App itself (the
@@ -76,19 +80,22 @@ const MARKER_LINES = [
     /^(?:🤖\s*)?generated with \[?claude code\]?/i,
 ];
 
+// A line saying that no issue was filed, with a reason. An ASCII hyphen counts
+// as a dash only with a space on both sides, so the one in a word such as
+// "follow-up" does not stand for a reason.
+const NO_ISSUE_LINE =
+    /^No issue\b.*?(?:(?::|\u2014|\u2013|\s--?\s)\s*\S|\bbecause\b\s*\S)/i;
+
 function lines(body) {
     return String(body ?? '').split(/\r?\n/);
 }
 
-/**
- * First agent marker line of the body, or null. Lines inside fenced
- * code blocks are examples, not a marker, and are skipped.
- */
-export function findSignature(body) {
+/** Body lines outside fenced code blocks; fenced lines are examples. */
+function unfencedLines(body) {
+    const out = [];
     let fence = null;
     for (const line of lines(body)) {
-        const trimmed = line.trim();
-        const open = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+        const open = /^(`{3,}|~{3,})(.*)$/.exec(line.trim());
         if (open) {
             const [, marker, rest] = open;
             if (fence === null) {
@@ -106,11 +113,20 @@ export function findSignature(body) {
             }
             continue;
         }
-        if (fence === null && MARKER_LINES.some((re) => re.test(trimmed))) {
-            return trimmed;
-        }
+        if (fence === null) out.push(line);
     }
-    return null;
+    return out;
+}
+
+/**
+ * First agent marker line of the body, or null. Lines inside fenced
+ * code blocks are examples, not a marker, and are skipped.
+ */
+export function findSignature(body) {
+    const marker = unfencedLines(body)
+        .map((line) => line.trim())
+        .find((line) => MARKER_LINES.some((re) => re.test(line)));
+    return marker ?? null;
 }
 
 /** @returns {{agent: boolean, reason: 'app-author'|'signature'|'label'|'branch'|null}} */
@@ -160,13 +176,24 @@ export function isHiveApp(user) {
 }
 
 /**
+ * True when a PR the Hive App opened says in its body that no issue was filed,
+ * and why. The line must start with `No issue`; fenced lines do not count.
+ * As in hasLinkedIssue, input without `closingIssuesReferences` is not trusted.
+ */
+export function saysNoIssue(pr) {
+    if (!isHiveApp(pr?.author)) return false;
+    if (!Array.isArray(pr.closingIssuesReferences)) return false;
+    return unfencedLines(pr.body).some((line) => NO_ISSUE_LINE.test(line));
+}
+
+/**
  * Checks one agent PR. Returns the list of violated requirement ids.
  * @param {object} pr
  */
 export function auditPr(pr) {
     const violations = [];
 
-    if (!hasLinkedIssue(pr)) violations.push('linked-issue');
+    if (!hasLinkedIssue(pr) && !saysNoIssue(pr)) violations.push('linked-issue');
     if (!findSignature(pr.body)) violations.push('attribution');
 
     // The Hive App merging an agent PR is the hive-serialized lane: allowed.

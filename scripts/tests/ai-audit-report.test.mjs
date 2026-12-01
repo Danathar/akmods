@@ -133,6 +133,65 @@ test('only resolved references in this repository count', () => {
     );
 });
 
+const unlinked = (line, overrides = {}) =>
+    pr({ body: `Summary.\r\n\r\n${line}\r\n\r\n${SIG2}`, closingIssuesReferences: [], ...overrides });
+
+test('a Hive App PR may say that no issue was filed, with a reason', () => {
+    for (const line of [
+        'No issue: the fix is a small test change.',
+        'No issue was filed here: the fix is a small test change.',
+        'No issue was filed for this gap because the fix is a small test change.',
+        'no ISSUE:typo only',
+        'No issue - typo only',
+        'No issue -- typo only',
+        'No issue \u2014 typo only',
+        'No issue\u2013typo only',
+    ]) {
+        assert.deepEqual(auditPr(unlinked(line)), [], line);
+    }
+    const rest = unlinked('No issue: typo only', { author: { login: 'danathar-atomic-hive[bot]' } });
+    assert.deepEqual(auditPr(rest), []);
+});
+
+test('a no-issue line needs a reason and must start the line', () => {
+    for (const line of [
+        'No issue',
+        'No issue.',
+        'No issue:',
+        'No issue: ',
+        'No issue was filed because',
+        'No issue was filed for the follow-up',
+        'No issues: the list is empty.',
+        'There is no issue with this.',
+        'Out of scope: the rest. No issue was filed because it is small.',
+        '    No issue: an indented code block',
+    ]) {
+        assert.deepEqual(auditPr(unlinked(line)), ['linked-issue'], line);
+    }
+});
+
+test('a no-issue line inside a code fence does not count', () => {
+    for (const fence of ['```', '~~~']) {
+        const p = unlinked(`${fence}\nNo issue: an example\n${fence}`);
+        assert.deepEqual(auditPr(p), ['linked-issue'], fence);
+    }
+    // The same line after the fence closes does count.
+    assert.deepEqual(auditPr(unlinked('```\ncode\n```\nNo issue: typo only')), []);
+});
+
+test('only a PR the Hive App opened may use a no-issue line', () => {
+    for (const login of ['Danathar', 'app/github-actions']) {
+        const p = unlinked('No issue: typo only', { author: { login } });
+        assert.deepEqual(auditPr(p), ['linked-issue'], login);
+    }
+});
+
+test('a no-issue line does not excuse input without closingIssuesReferences', () => {
+    const p = unlinked('No issue: typo only');
+    delete p.closingIssuesReferences;
+    assert.deepEqual(auditPr(p), ['linked-issue']);
+});
+
 test('bot-authored PR without signature line violates attribution', () => {
     assert.deepEqual(auditPr(pr({ body: 'Closes #5' })), ['attribution']);
 });
