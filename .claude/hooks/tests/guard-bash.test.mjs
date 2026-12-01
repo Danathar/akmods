@@ -131,6 +131,7 @@ const allowed = [
     'echo $HOME; just --evaluate',
     // C2: git after a change to a literal directory inside the checkout.
     'cd tests && git log -1',
+    "cd tests && sh -c 'git log -1'",
     'cd ./docs; git status',
     'if cd tests; then git log -1; fi',
     '(cd build_files && git log -1)',
@@ -766,6 +767,10 @@ const blocked = [
     ['! cd /tmp || git diff -- x .env', 'may leave this checkout'],
     ['cd /tmp && echo "$(git diff -- x .env)"', 'may leave this checkout'],
     ["cd /tmp && bash -c 'git diff -- x .env'", 'may leave this checkout'],
+    ["cd /tmp && sh -c 'git diff -- x .env'", 'may leave this checkout'],
+    ["pushd /tmp; bash -c 'git diff -- x .env'", 'may leave this checkout'],
+    ['cd /tmp && eval git diff -- x .env', 'may leave this checkout'],
+    ["cd /tmp && eval 'git diff -- x .env'", 'may leave this checkout'],
     ['env -C /tmp git diff -- x .env', 'may leave this checkout'],
     ['env --chdir=/tmp git diff -- x .env', 'may leave this checkout'],
     ["env -C /tmp bash -c 'git diff -- x .env'", 'may leave this checkout'],
