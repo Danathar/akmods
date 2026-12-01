@@ -1512,6 +1512,17 @@ for (const [cwd, command, refused] of movedCwd) {
     });
 }
 
+// The C1 refusal tells the agent why a command with no cd of its own was
+// refused and how to recover: the directory came from an earlier call, and it
+// must cd back to the checkout root (#352).
+test('C1 refusal from a session cwd explains the earlier cd and how to recover (#352)', () => {
+    const r = run('just --evaluate', 'Bash', join(ROOT, 'docs'));
+    assert.equal(r.status, 2, `expected block, got ${r.status}`);
+    assert.match(r.stderr, /that directory's code\. A cd in an earlier call counts too/);
+    assert.match(r.stderr, /the shell keeps its directory\. Run them from the checkout root \(cd back to it first\)/);
+    assert.match(r.stderr, /with no cd\/pushd\/popd in the same command line\./);
+});
+
 test('ignores non-Bash tools', () => {
     assert.equal(run('gh pr create', 'Edit').status, 0);
 });
