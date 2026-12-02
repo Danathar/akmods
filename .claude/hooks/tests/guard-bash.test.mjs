@@ -1231,6 +1231,8 @@ const blocked = [
     ['linux64 rpm -i x.rpm', '`linux64` runs a command'],
     ['faketime now dnf upgrade -y', '`faketime` runs a command'],
     ['prlimit bash build_files/prep/build-prep.sh', '`prlimit` runs a command'],
+    // a wrapper behind the program keeps its own options: env -C starts git outside the checkout
+    ['prlimit --nofile=64 env -C /tmp git diff -- x .env', '`prlimit` runs a command'],
     ['setarch x86_64 gh pr create --repo other/repo --title t --body b', '`setarch` runs a command'],
     ['strace -f podman run --privileged img', '`strace` runs a command'],
     ['GIT_EXTERNAL_DIFF=x setarch x86_64 git diff', '`setarch` runs a command'],

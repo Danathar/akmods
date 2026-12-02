@@ -1694,6 +1694,12 @@ function checkUnlistedProgram(w, inlineEnv, state) {
                 if (refusal) break;
             }
         }
+        // A wrapper behind the program is read from its own name, so its options
+        // are read too: `prlimit --nofile=64 env -C /tmp git diff` starts git in
+        // /tmp, which reading only from `git` on never sees.
+        if (!refusal && !namesCheckedCommand(w[n]) && WRAPPERS.has(basename(w[n]))) {
+            refusal = checkSegment([...env, ...w.slice(n)], state());
+        }
         if (!refusal) {
             for (const text of commandStrings(w[n])) {
                 spend();
