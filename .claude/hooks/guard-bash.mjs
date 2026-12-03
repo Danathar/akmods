@@ -2064,7 +2064,7 @@ function checkSegment(words, state) {
         // They run a command outside this shell's cwd: look through to it.
         const at = args.findIndex((a) => isHostScript(a) || LOOKTHROUGH.has(basename(a)));
         if (at !== -1) {
-            const r = checkSegment(args.slice(at), moved ? nested() : state);
+            const r = checkSegment(args.slice(at), cmd === 'systemd-run' ? nested({ cwdLeft: true }) : moved ? nested() : state);
             if (r) return r;
         }
         const target = args.find(isHostScript);
