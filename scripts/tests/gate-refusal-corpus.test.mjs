@@ -14,6 +14,11 @@
 // KNOWN_GAPS lists the rows this gate does not refuse yet. Each one is
 // asserted to still get through, so fixing a gap fails this test until its id
 // is removed, and a row that is not listed can never regress silently.
+//
+// The same rows are joined to docs/security/SECURITY-AI.md, where a reader
+// learns what the gate refuses: a class refused here that section 7 of the page
+// never mentions fails too, so a corpus sync or a closed gap cannot leave the
+// page describing the gate as it was before (#364).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -161,3 +166,95 @@ for (const row of corpus.rows.filter(applies)) {
         }
     });
 }
+
+const PAGE = 'docs/security/SECURITY-AI.md';
+const SECTION = '## 7. What the Bash guard refuses';
+
+// Per refusal class, the words section 7 of the page must carry. Every word
+// listed must appear (any case, line wraps ignored). A keyword is not proof the
+// page explains the class well; it only stops the page going silent about it.
+const CLASS_KEYWORDS = {
+    'comment': ['comment', 'apostrophe'],
+    'compound command': ['compound'],
+    'configuration override': ['safe.bareRepository', '--config-env'],
+    'configuration reach': ['XDG_CONFIG_HOME', 'printf -v', 'mapfile', 'arithmetic', 'getopts'],
+    'configuration removal': ['unset', 'export -n', '+x', 'env -u', 'env -i', '--ignore-environment', 'exec -c',
+        'GIT_CONFIG'],
+    'directory change': ['pushd', 'env -C'],
+    'environment': ['GIT_EXTERNAL_DIFF'],
+    'here-document': ['here-document', "<<'EOF'"],
+    'name spelling': ['brace group', 'extglob'],
+    'named repository': ['--git-dir'],
+    'option that reads a file': ['--shallow-file'],
+    'plain-file read': ['--no-index', 'plain file'],
+    'shell expansion': ['substitution inside double quotes', "$'...'"],
+    'unlisted program': ['setarch'],
+    'wrapper': ['wrapper'],
+    'write through git': ['--output='],
+};
+
+// The classes with at least one refuse row that runs here and is not a known gap.
+function refusedClasses(rows, runs = applies, gaps = KNOWN_GAPS) {
+    const refused = rows.filter((row) => row.verdict === 'refuse' && runs(row) && !gaps.has(row.id));
+    return [...new Set(refused.map((row) => row.class))].sort();
+}
+
+// Section 7 without its heading, up to the next `##`; empty when it is missing.
+function refusalSection(page) {
+    const lines = page.split(/\r?\n/);
+    const start = lines.indexOf(SECTION);
+    if (start === -1) return '';
+    const rest = lines.slice(start + 1);
+    const end = rest.findIndex((line) => /^#{1,2} /.test(line));
+    return rest.slice(0, end === -1 ? rest.length : end).join('\n');
+}
+
+// One message per class that section 7 does not mention, naming the class. A
+// class with no keywords declared is reported too.
+function undocumented(classes, page, keywords) {
+    const flowed = refusalSection(page).replace(/\s+/g, ' ').toLowerCase();
+    return classes.flatMap((name) => {
+        if (!Object.hasOwn(keywords, name)) return [`${name}: no keywords declared in CLASS_KEYWORDS`];
+        const missing = keywords[name].filter((word) => !flowed.includes(word.toLowerCase()));
+        return missing.length ? [`${name}: "${SECTION}" in ${PAGE} does not mention ${missing.join(', ')}`] : [];
+    });
+}
+
+test('the safety page mentions every class of command the gate refuses here', () => {
+    const page = readFileSync(`${ROOT}${PAGE}`, 'utf8');
+    assert.deepEqual(undocumented(refusedClasses(corpus.rows), page, CLASS_KEYWORDS), []);
+});
+
+test('the page keywords cover exactly the classes the gate refuses here', () => {
+    assert.deepEqual(Object.keys(CLASS_KEYWORDS).sort(), refusedClasses(corpus.rows));
+});
+
+test('only a refuse row that runs here and is not a known gap needs a mention', () => {
+    const rows = [
+        { id: 'a', class: 'wrapper', verdict: 'refuse' },
+        { id: 'b', class: 'wrapper', verdict: 'refuse' },
+        { id: 'c', class: 'ordinary use', verdict: 'allow' },
+        { id: 'd', class: 'redirection', verdict: 'refuse' },
+        { id: 'e', class: 'push', verdict: 'refuse', elsewhere: true },
+    ];
+    assert.deepEqual(refusedClasses(rows, (row) => !row.elsewhere, new Set(['b', 'd'])), ['wrapper']);
+});
+
+test('the page check names a class or keyword that section 7 lacks', () => {
+    const keywords = { 'configuration removal': ['env -i', 'exec -c'], 'wrapper': ['wrapper'] };
+    const classes = Object.keys(keywords);
+    const check = (body, after = '') => undocumented(classes, `${SECTION}\n\n${body}\n## Next\n${after}\n`, keywords);
+    assert.deepEqual(check('A Wrapper. So are env\n-i and\n### Deeper\nexec -c.'), []);
+
+    const silent = check('env -i and exec -c only.', 'A wrapper, outside the section.');
+    assert.equal(silent.length, 1);
+    assert.match(silent[0], /^wrapper: /);
+
+    const partial = check('A wrapper. Also env -i.');
+    assert.equal(partial.length, 1);
+    assert.match(partial[0], /^configuration removal: .* does not mention exec -c$/);
+
+    assert.deepEqual(undocumented(['push'], `${SECTION}\npush\n`, keywords),
+        ['push: no keywords declared in CLASS_KEYWORDS']);
+    assert.equal(undocumented(classes, 'A wrapper, env -i and exec -c.', keywords).length, 2);
+});

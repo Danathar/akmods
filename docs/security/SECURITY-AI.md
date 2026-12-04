@@ -131,3 +131,131 @@ do not retry, and tell the repository owner (`@Danathar`) in the PR or by a
 private GitHub security advisory on `Danathar/akmods`. Do not describe the
 secret's value anywhere. Vulnerabilities in upstream code go through
 upstream's own process, not through this fork.
+
+## 7. What the Bash guard refuses
+
+Claude Code runs `.claude/hooks/guard-bash.mjs` before each Bash call
+(`.claude/settings.json` wires it up). Other agents and CI do not pass through
+it. It catches mistakes by an agent that is following these rules and is not a
+sandbox: see "Findings about the Bash guard hook" in
+[AGENTS.md](../../AGENTS.md). The hook's header comment holds the full rule
+list; this is a summary, and section 8 says what still gets through. When the
+hook cannot parse its input, hits an internal error or cannot finish within
+five seconds, it refuses.
+
+Writes and host safety:
+
+- **GitHub:** `gh` writes that do not target `Danathar/akmods` explicitly or
+  that name another repository's URL; changes to settings, secrets, rulesets or
+  workflow enablement even here; `gh` command groups it does not know; GraphQL
+  mutations; and opening a pull request without `--base main` and
+  `--head <branch>`.
+- **Pushes and remotes:** `git push` that forces, mirrors, deletes remote refs,
+  uses `--repo`, or names no remote or one other than `origin`; and
+  `git remote` or `git config` changes that could redirect a push or its
+  credentials.
+- **The workstation:** `just` beyond read-only evaluation; running
+  `fetch-kernel.sh` or a script under `build_files/` or `tests/e2e/`; `sudo`
+  and its relatives; entering a distrobox or toolbox; package changes; container
+  commands other than read-only queries; `cosign` other than verification; and
+  `skopeo` other than `inspect` and `list-tags`.
+- **Pre-approved tools:** options that make `node --test`, `actionlint`, `yq`,
+  `bats` or `bash -n` run other code or write files.
+- **Signing material:** recognised writes (a redirection, `tee`, `cp`,
+  `curl -o`, `tar -x` and the like) to a private-key file or under `certs/`
+  (`*.test` files excepted), and any other command naming a path under `certs/`
+  unless it is on the hook's read-only list.
+
+Git commands that could run a program, or read or write a file:
+
+- **Writing through git:** `--output=FILE` and its abbreviations. Also refused
+  are `--ext-diff`, `git grep -O`, `--exec-path=DIR`, and the options that make
+  `fetch`, `pull`, `clone`, `ls-remote` or `archive` run a named program.
+- **Reading a plain file:** `--no-index`, which lets `git diff` print any path
+  as a plain file.
+- **An option that reads a file:** `git --shallow-file FILE`, whose error
+  message can print the first line of `FILE`.
+- **Naming a repository:** `--git-dir`, `--bare` and `--work-tree`. A bare
+  repository that is named is used despite `safe.bareRepository=explicit`.
+- **Overriding the configuration:** `git -c` or `--config-env` setting a
+  `safe.` key such as `safe.bareRepository`, in any letter case, or a key that
+  makes git run a program, read other configuration or redirect a push.
+- **Environment:** a `GIT_*`, pager or editor variable such as
+  `GIT_EXTERNAL_DIFF`, in front of git or exported earlier in the same command
+  line. Commit identity, a few harmless switches, and a pager or editor set to
+  a no-op such as `cat` pass.
+- **Removing the settings environment:** `.claude/settings.json` sets
+  `safe.bareRepository=explicit` through `GIT_CONFIG_*` variables. Refused:
+  `unset`, `export -n`, `declare +x` (also `typeset` and `local`) or `env -u`
+  naming one of them, or naming a word the shell would rewrite first;
+  overwriting one with a statement of its own or with `declare`, `typeset`,
+  `local` or `readonly`; and running git behind `env -i`,
+  `--ignore-environment`, a lone `-` or `exec -c`.
+- **Redirecting where git looks:** assigning `HOME`, `XDG_CONFIG_HOME` or
+  `PATH`, in front of a command, through `env`, as a statement of its own, with
+  `export`, `declare`, `typeset`, `local` or `readonly`, with `read`,
+  `mapfile`, `readarray`, `getopts`, `printf -v`, `let`, `for` or `select`, or
+  by naming it in an arithmetic command or expansion (even one that only reads
+  it). Assigning a `GIT_CONFIG_*` variable with `read` and the other commands
+  after it in that list, or in arithmetic, is refused too.
+- **Changing directory:** git after `cd` or `pushd`, unless the target is one
+  literal, existing directory inside the checkout (a relative one only when
+  nothing else moved the shell first); and git after `popd`, `env -C`,
+  `chroot`, `nsenter`, `unshare --wd` or `--root`, under `find -execdir` or
+  `systemd-run`, with `git -C` leading out of the checkout, or when an earlier
+  call left the shell outside it. Outside any repository `git diff` reads plain
+  files. `just`, `node --test` and `bats` are refused after a directory change,
+  including one an earlier call made.
+
+How it finds the commands to check:
+
+- **Comments:** an apostrophe, double quote or trailing backslash in a comment
+  hides nothing on the following lines. A `#` inside `(( ))` or `${ }`, or a
+  comment inside backticks, does not hide what bash still runs after it.
+- **Here-documents:** the body of a here-document with a quoted delimiter
+  (`<<'EOF'`) is data; command substitutions in an unquoted body are checked.
+  A quote mark in either kind of body hides nothing after it, and `<<` inside
+  `(( ))` starts no here-document.
+- **Compound commands:** a command after a shell word such as `if`, `then`,
+  `do`, `!` or `{` in a compound command is checked like any other.
+- **Expansion:** a command substitution inside double quotes, with `$( )` or
+  backticks, is checked as a command, and `$'...'` strings are decoded as bash
+  decodes them.
+- **Command names:** a brace group that can expand to a checked command is
+  refused. A wildcard or extglob name such as `/usr/bin/g?t` is checked as the
+  program it can match, and refused if it can match more than one.
+- **Wrappers:** the hook looks through a wrapper such as `env` (including
+  `env -S`), `exec`, `timeout`, `xargs`, `flock`, `watch`, `taskset`, `chrt`,
+  `ionice`, `unshare`, `systemd-run` or `find -exec` to the command it runs,
+  and into `eval` and `sh -c` strings. `xargs` running git, node or a shell is
+  refused, because its arguments arrive at run time.
+- **Other programs:** behind a program the hook does not know, such as
+  `setarch`, `prlimit`, `strace` or `script -qc`, each later word or command
+  string naming a checked command is checked as though it stood alone. The
+  arguments of `echo`, `printf`, `grep` and a few lookup tools are not read.
+
+## 8. What the Bash guard lets through
+
+Do not rely on the guard for these. Putting one behind a program such as
+`timeout` or `script -qc` does not get it refused.
+
+- `git diff` on two plain files without `--no-index`, such as
+  `git diff /dev/null ./.env` or `git diff -- /dev/null .env`, including when a
+  wildcard or extglob spells `git`.
+- Redirections, which are checked only for signing material:
+  `git diff HEAD >.env`, `>.env git diff HEAD`, `git log --stdin <.env`.
+- Expansion in arguments: braces (`git log -p --outpu{t,t}=.env -1`), `~`
+  (`git diff -- ~/.bashrc ~/.profile`) and the output of a substitution
+  (`git diff $(printf /dev/null) .env`).
+- Commands it does not check, which `.claude/settings.json` does not
+  pre-approve either: `git blame --contents .env README.md`,
+  `git branch -D topic`, `skopeo inspect --registries-conf ./.env` and a
+  read-only `gh` command with `--jq env`.
+- Deliberate disguise, such as a command name held in a variable or a script
+  written to disk and then run, and a host script named behind a program the
+  hook does not know.
+
+`KNOWN_GAPS` in `scripts/tests/gate-refusal-corpus.test.mjs` lists the shared
+refusal rows that run here and still get through. The same file also fails when
+section 7 has no mention of a class of shared row that the guard does refuse
+here.
