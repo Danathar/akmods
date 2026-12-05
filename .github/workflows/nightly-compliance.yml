@@ -15,7 +15,10 @@ name: Nightly compliance
 #
 # On a scheduled or manual run on main the `report` job keeps ONE tracking
 # issue: it opens or comments on it when any check failed, and closes it when
-# every check passes again. Nothing here builds or publishes an image.
+# every check passes again. On a scheduled run a check that ended `cancelled`
+# (what a job stopped by its `timeout-minutes` ends as) counts as not passed; a
+# manual run with a cancelled check is not reported. Nothing here builds or
+# publishes an image.
 #
 # Flaky checks: the bats, node and policy steps retry up to
 # `workflows["nightly-compliance.yml"].retries` times (default 0), a value the
@@ -191,7 +194,12 @@ jobs:
   report:
     name: Open, update or close the tracking issue
     needs: [unit, node, shellcheck, actionlint, policies, e2e]
-    if: ${{ always() && github.ref == 'refs/heads/main' && !contains(needs.*.result, 'cancelled') }}
+    # A job stopped by its own `timeout-minutes` ends `cancelled`, not
+    # `failure`, so a scheduled run is reported however its jobs ended: the step
+    # below counts anything but `success` as not passed. A scheduled run
+    # cancelled by hand is reported too. A cancelled manual run stays ignored,
+    # since somebody is watching it.
+    if: ${{ always() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || !contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
