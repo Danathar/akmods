@@ -61,12 +61,13 @@ jobs:
           # the issue exists, otherwise create it.
           open_or_update() {
             local n
+            local body="$3"$'\n\n<!-- hive:closes-on-next-run -->'
             n=$(find_issue "$1")
             if [ -n "$n" ]; then
-              gh issue edit "$n" --repo "$GH_REPO" --body "$3"
+              gh issue edit "$n" --repo "$GH_REPO" --body "$body"
               echo "updated #$n: $1"
             else
-              gh issue create --repo "$GH_REPO" --title "$1" --label "$2" --body "$3"
+              gh issue create --repo "$GH_REPO" --title "$1" --label "$2" --body "$body"
               echo "opened: $1"
             fi
           }
