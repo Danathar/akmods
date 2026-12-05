@@ -192,6 +192,52 @@ test('a no-issue line does not excuse input without closingIssuesReferences', ()
     assert.deepEqual(auditPr(p), ['linked-issue']);
 });
 
+test('a Hive App PR may say it is deliberate partial work, with a reason', () => {
+    for (const line of [
+        'Refs #357: still open are the tests, because they need a decision.',
+        'Part of #357: still open are the tests.',
+        'part of #357 - the rest waits for the owner',
+        'REFS #357, the rest is out of scope',
+        'Refs #357 \u2014 the rest is out of scope',
+    ]) {
+        assert.deepEqual(auditPr(unlinked(line)), [], line);
+    }
+    assert.deepEqual(auditPr(unlinked('```\ncode\n```\nPart of #357: the rest waits')), []);
+});
+
+test('a partial-work line needs a reason, this repository and the start of the line', () => {
+    for (const line of [
+        'Refs #357',
+        'Refs #357.',
+        'Part of #357:',
+        'Refs #357 #358',
+        'Refs #357abc: more',
+        'Refs chrisvel/akmods#357: the rest waits',
+        'Refs Danathar/akmods#357: the rest waits',
+        'Part of https://github.com/Danathar/akmods/issues/357: the rest waits',
+        'This Refs #357: the rest waits',
+        'See Part of #357: the rest waits',
+        '    Refs #357: an indented code block',
+        'Reference #357: the rest waits',
+    ]) {
+        assert.deepEqual(auditPr(unlinked(line)), ['linked-issue'], line);
+    }
+    for (const fence of ['```', '~~~']) {
+        const p = unlinked(`${fence}\nRefs #357: an example\n${fence}`);
+        assert.deepEqual(auditPr(p), ['linked-issue'], fence);
+    }
+});
+
+test('only a PR the Hive App opened may use a partial-work line', () => {
+    for (const login of ['Danathar', 'app/github-actions']) {
+        const p = unlinked('Refs #357: the rest waits', { author: { login } });
+        assert.deepEqual(auditPr(p), ['linked-issue'], login);
+    }
+    const p = unlinked('Refs #357: the rest waits');
+    delete p.closingIssuesReferences;
+    assert.deepEqual(auditPr(p), ['linked-issue']);
+});
+
 test('bot-authored PR without signature line violates attribution', () => {
     assert.deepEqual(auditPr(pr({ body: 'Closes #5' })), ['attribution']);
 });
