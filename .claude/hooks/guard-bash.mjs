@@ -137,7 +137,10 @@
 //       in the same command line), every popd and `eval cd`, wherever the
 //       change stands (after `;`, `&&`, `if`, `do`, `!`, in a subshell), and
 //       env -C, chroot, nsenter, `unshare --wd|--root`, `find -execdir` and
-//       `git -C DIR` outside the checkout. Outside any repository `git diff`
+//       `git -C DIR` outside the checkout; git under systemd-run,
+//       flatpak-spawn or bwrap, whatever options they are given; and any git
+//       argument that starts with `$HOME`, `${HOME}` or `~`, a long option's
+//       value (`--contents=$HOME/x`) included. Outside any repository `git diff`
 //       falls back to --no-index and reads two plain files, so
 //       `cd /tmp && git diff -- x .env` printed /tmp/.env while both operands
 //       looked like paths in the tree. `cd tests && git log` still runs.
@@ -602,6 +605,12 @@ function arithmeticNames(input) {
     return names;
 }
 
+// A git operand that starts with the home folder, spelled `$HOME`, `${HOME}` or `~`
+// (also as the value of a long option, `--file=$HOME/x`). Any word starting with
+// `~` counts: bash expands `~name` to that user's home folder and `~-` to the
+// previous folder.
+const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$\{?HOME\}?(?:\/|$)|~)/;
+
 function checkGit(args, inlineEnv = {}, exported = {}) {
     // Walk global options to find the subcommand, vetting `-c key=value`.
     let i = 0;
@@ -910,6 +919,8 @@ const LOOKTHROUGH = new Set([
     ...PRIVILEGE, 'flatpak-spawn', ...DNF, ...CONTAINER_ENTER, ...CONTAINER_ENGINES,
     // They run a command from a string (watch, `flock FILE -c`) or after -exec (find).
     'watch', 'flock', 'find',
+    // bwrap starts its command in the folder --chdir names, with an environment of its own.
+    'bwrap',
 ]);
 
 /**
@@ -1967,6 +1978,16 @@ function checkSegment(words, state) {
                     'program. Run git without clearing the environment.'
             );
         }
+        // `$HOME` and `${HOME}` (and `~`) in an operand name a file outside the
+        // checkout once the shell expands them, and git then reads it as a
+        // plain file (`git diff -- "$HOME/.bashrc" README.md`).
+        const homeOperand = args.find((a) => HOME_OPERAND.test(a));
+        if (homeOperand !== undefined) {
+            return block(
+                `Blocked: \`git ... ${homeOperand}\` names a file under the home folder, outside this checkout; the shell expands it ` +
+                    'before git runs, and git reads a file outside a repository as a plain file. Name files inside the checkout.'
+            );
+        }
         // C2: the operand checks read paths against the checkout, and outside
         // any repository `git diff A B` is a plain-file read of both.
         if (left || state.cwdLeft) return refuseLeftCheckout(`git ${args.join(' ')}`);
@@ -2060,15 +2081,23 @@ function checkSegment(words, state) {
     if (cmd === 'rpm') return checkRpm(args);
     if (cmd === 'rpm-ostree' || cmd === 'bootc' || cmd === 'pkcon') return checkImageTool(cmd, args);
     if (cmd === 'just') return checkJust(args, { ...(state.exportedEnv ?? {}), ...inlineEnv }) ?? (moved ? refuseMovedCwd('just') : null);
-    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn') {
-        // They run a command outside this shell's cwd: look through to it.
+    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn' || cmd === 'bwrap') {
+        // They run a command outside this shell's folder and environment,
+        // whatever options they are given (systemd-run starts it in the home
+        // folder, flatpak-spawn --directory/--env, bwrap --chdir): look through
+        // to it as a command run after leaving the checkout.
+        const outside = () => nested(cmd === 'systemd-run' ? { cwdLeft: true } : { cwdMoved: true, cwdLeft: true });
         const at = args.findIndex((a) => isHostScript(a) || LOOKTHROUGH.has(basename(a)));
         if (at !== -1) {
-            const r = checkSegment(args.slice(at), cmd === 'systemd-run' ? nested({ cwdLeft: true }) : moved ? nested() : state);
+            const r = checkSegment(args.slice(at), outside());
             if (r) return r;
         }
         const target = args.find(isHostScript);
-        return target === undefined ? null : blockHostScript(`\`${cmd} ${target}\``);
+        if (target !== undefined) return blockHostScript(`\`${cmd} ${target}\``);
+        // That first word may be an option value (`bwrap --hostname find sudo
+        // ...`), and the command may sit behind `env -S` or a wildcard name:
+        // read every later word too, as behind an unlisted program.
+        return checkUnlistedProgram(w, inlineEnv, outside);
     }
     if (CONTAINER_ENTER.has(cmd)) return checkContainerEnter(cmd, args, state);
     if (CONTAINER_ENGINES.has(cmd)) return checkContainerEngine(cmd, args);

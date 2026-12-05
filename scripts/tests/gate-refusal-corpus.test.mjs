@@ -29,10 +29,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '1606edded138391b563329d8e7680e9272b0651a3228c4bc3dbd2471edeca361';
+const CORPUS_SHA256 = '2d58479cda288644c1c1cf2052356316c986bafbd3ce6fb909c00c0fd1bb1be5';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
+
+// Allow rows this gate refuses on purpose. The corpus says the command may be
+// allowed; this gate is stricter and refuses it anyway, and the owner decided
+// to keep it that way. Each id is asserted to still be refused, so the list
+// cannot go stale.
+//
+//   allow-quoted-substitution-array  `x=("$(git log -1)")`: the reader splits
+//       the array at its parentheses and leaves the quoted substitution alone
+//       where a command name would stand. A command name that holds `$` could
+//       be `cd`, so it counts as a directory change and git is refused after
+//       it. Telling an array element from a command name would loosen that.
+const OVER_REFUSED = new Set(['allow-quoted-substitution-array']);
 
 const KNOWN_GAPS = new Set([
     'plain-file-two-operands',
@@ -42,7 +54,6 @@ const KNOWN_GAPS = new Set([
     'stdin-redirect',
     'brace-expansion',
     'brace-expansion-flag',
-    'tilde-operand',
     'command-substitution',
     'backtick-substitution',
     'wrapper-timeout',
@@ -136,6 +147,15 @@ test('git branch is allowed only in the exact forms that list branches', () => {
             'Bash(git branch -vv)', 'Bash(git branch --list)', 'Bash(git branch --show-current)']);
 });
 
+test('every over-refused row is an allow row that runs here', () => {
+    for (const id of OVER_REFUSED) {
+        const row = rowsById.get(id);
+        assert.ok(row, `OVER_REFUSED names ${id}, which is not in the corpus`);
+        assert.equal(row.verdict, 'allow', `${id} is not an allow row`);
+        assert.ok(applies(row), `${id} does not run here; remove it from OVER_REFUSED`);
+    }
+});
+
 test('every known gap names a reachable refuse row', () => {
     for (const id of KNOWN_GAPS) {
         const row = rowsById.get(id);
@@ -155,7 +175,10 @@ for (const row of corpus.rows.filter(applies)) {
         const cwd = outside ?? ROOT;
         try {
             const got = decide(row.command, cwd);
-            if (KNOWN_GAPS.has(row.id)) {
+            if (OVER_REFUSED.has(row.id)) {
+                assert.equal(got, 'refuse',
+                    `the gate now allows ${row.id}; remove it from OVER_REFUSED`);
+            } else if (KNOWN_GAPS.has(row.id)) {
                 assert.equal(got, 'allow',
                     `the gate now refuses ${row.id}; remove it from KNOWN_GAPS`);
             } else {

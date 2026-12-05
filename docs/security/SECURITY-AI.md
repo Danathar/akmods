@@ -202,10 +202,13 @@ Git commands that could run a program, or read or write a file:
   literal, existing directory inside the checkout (a relative one only when
   nothing else moved the shell first); and git after `popd`, `env -C`,
   `chroot`, `nsenter`, `unshare --wd` or `--root`, under `find -execdir` or
-  `systemd-run`, with `git -C` leading out of the checkout, or when an earlier
-  call left the shell outside it. Outside any repository `git diff` reads plain
-  files. `just`, `node --test` and `bats` are refused after a directory change,
-  including one an earlier call made.
+  `systemd-run`, `flatpak-spawn` or `bwrap` (whatever options they are given),
+  with `git -C` leading out of the checkout, or when an earlier call left the
+  shell outside it. Any git argument that starts with `$HOME`, `${HOME}` or `~`
+  (including an option value, such as `git -C "$HOME"`) is refused too, since
+  it names a path under the home folder. Outside any repository `git diff` reads
+  plain files. `just`, `node --test` and `bats` are refused after a directory
+  change, including one an earlier call made.
 
 How it finds the commands to check:
 
@@ -226,7 +229,7 @@ How it finds the commands to check:
   program it can match, and refused if it can match more than one.
 - **Wrappers:** the hook looks through a wrapper such as `env` (including
   `env -S`), `exec`, `timeout`, `xargs`, `flock`, `watch`, `taskset`, `chrt`,
-  `ionice`, `unshare`, `systemd-run` or `find -exec` to the command it runs,
+  `ionice`, `unshare`, `systemd-run`, `flatpak-spawn`, `bwrap` or `find -exec` to the command it runs,
   and into `eval` and `sh -c` strings. `xargs` running git, node or a shell is
   refused, because its arguments arrive at run time.
 - **Other programs:** behind a program the hook does not know, such as
@@ -244,9 +247,8 @@ Do not rely on the guard for these. Putting one behind a program such as
   wildcard or extglob spells `git`.
 - Redirections, which are checked only for signing material:
   `git diff HEAD >.env`, `>.env git diff HEAD`, `git log --stdin <.env`.
-- Expansion in arguments: braces (`git log -p --outpu{t,t}=.env -1`), `~`
-  (`git diff -- ~/.bashrc ~/.profile`) and the output of a substitution
-  (`git diff $(printf /dev/null) .env`).
+- Expansion in arguments: braces (`git log -p --outpu{t,t}=.env -1`) and the
+  output of a substitution (`git diff $(printf /dev/null) .env`).
 - Commands it does not check, which `.claude/settings.json` does not
   pre-approve either: `git blame --contents .env README.md`,
   `git branch -D topic`, `skopeo inspect --registries-conf ./.env` and a
