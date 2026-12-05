@@ -803,6 +803,7 @@ const blocked = [
     ['git diff -- ~root README.md', 'under the home folder'],
     ['git diff -- ~-/x README.md', 'under the home folder'],
     ['git diff -- ~- README.md', 'under the home folder'],
+    ['git blame --contents=$HOME/.bashrc README.md', 'under the home folder'],
     ['git -C tests -C ../.. log -1', 'may leave this checkout'],
     ['cd tests && git -C unit log -1', 'may leave this checkout'],
     // --- wrapper options as getopt reads them: a packed (`-iu X`) or

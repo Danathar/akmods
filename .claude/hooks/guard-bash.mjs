@@ -137,7 +137,10 @@
 //       in the same command line), every popd and `eval cd`, wherever the
 //       change stands (after `;`, `&&`, `if`, `do`, `!`, in a subshell), and
 //       env -C, chroot, nsenter, `unshare --wd|--root`, `find -execdir` and
-//       `git -C DIR` outside the checkout. Outside any repository `git diff`
+//       `git -C DIR` outside the checkout; git under systemd-run,
+//       flatpak-spawn or bwrap, whatever options they are given; and any git
+//       argument that starts with `$HOME`, `${HOME}` or `~`, a long option's
+//       value (`--contents=$HOME/x`) included. Outside any repository `git diff`
 //       falls back to --no-index and reads two plain files, so
 //       `cd /tmp && git diff -- x .env` printed /tmp/.env while both operands
 //       looked like paths in the tree. `cd tests && git log` still runs.
