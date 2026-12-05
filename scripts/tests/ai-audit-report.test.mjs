@@ -11,6 +11,7 @@ import {
     main,
     parseArgs,
     renderMarkdown,
+    saysPartialWork,
 } from '../ai-audit-report.mjs';
 
 const SIG = '— hive: agent=docs-writer backend=claude model=opus';
@@ -226,6 +227,21 @@ test('a partial-work line needs a reason, this repository and the start of the l
         const p = unlinked(`${fence}\nRefs #357: an example\n${fence}`);
         assert.deepEqual(auditPr(p), ['linked-issue'], fence);
     }
+});
+
+test('more than one space or a tab between Refs and the number still counts', () => {
+    for (const line of [
+        'Refs  #357 - partial: the rest needs a decision',
+        'Part of  #357: the rest waits',
+        'Refs\t #357: the rest waits',
+    ]) {
+        assert.deepEqual(auditPr(unlinked(line)), [], line);
+    }
+});
+
+test('saysPartialWork is false, not a throw, for a missing PR', () => {
+    assert.equal(saysPartialWork(null), false);
+    assert.equal(saysPartialWork(undefined), false);
 });
 
 test('only a PR the Hive App opened may use a partial-work line', () => {
