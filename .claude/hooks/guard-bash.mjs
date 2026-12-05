@@ -2081,13 +2081,18 @@ function checkSegment(words, state) {
         // whatever options they are given (systemd-run starts it in the home
         // folder, flatpak-spawn --directory/--env, bwrap --chdir): look through
         // to it as a command run after leaving the checkout.
+        const outside = () => nested(cmd === 'systemd-run' ? { cwdLeft: true } : { cwdMoved: true, cwdLeft: true });
         const at = args.findIndex((a) => isHostScript(a) || LOOKTHROUGH.has(basename(a)));
         if (at !== -1) {
-            const r = checkSegment(args.slice(at), nested(cmd === 'systemd-run' ? { cwdLeft: true } : { cwdMoved: true, cwdLeft: true }));
+            const r = checkSegment(args.slice(at), outside());
             if (r) return r;
         }
         const target = args.find(isHostScript);
-        return target === undefined ? null : blockHostScript(`\`${cmd} ${target}\``);
+        if (target !== undefined) return blockHostScript(`\`${cmd} ${target}\``);
+        // That first word may be an option value (`bwrap --hostname find sudo
+        // ...`), and the command may sit behind `env -S` or a wildcard name:
+        // read every later word too, as behind an unlisted program.
+        return checkUnlistedProgram(w, inlineEnv, outside);
     }
     if (CONTAINER_ENTER.has(cmd)) return checkContainerEnter(cmd, args, state);
     if (CONTAINER_ENGINES.has(cmd)) return checkContainerEngine(cmd, args);

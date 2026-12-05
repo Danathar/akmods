@@ -781,7 +781,7 @@ const blocked = [
     ['find /tmp -maxdepth 0 -execdir git diff -- x .env \\;', 'may leave this checkout'],
     ['git -C /tmp diff -- x .env', 'may leave this checkout'],
     ['git -C .. log -1', 'may leave this checkout'],
-    ['git -C "$HOME" log -1', 'may leave this checkout'],
+    ['git -C "$HOME" log -1', 'under the home folder'],
     // flatpak-spawn and bwrap start their command outside this shell's folder and environment
     ['flatpak-spawn --host --env=HOME=/tmp git log -1', 'may leave this checkout'],
     ['flatpak-spawn --host --clear-env git log -1', 'may leave this checkout'],
@@ -789,6 +789,12 @@ const blocked = [
     ['flatpak-spawn --host env -C /tmp git diff -- x .env', 'may leave this checkout'],
     ['bwrap --bind / / --chdir /tmp git diff -- x .env', 'may leave this checkout'],
     ['bwrap --dev-bind / / --chdir=/tmp git diff -- x .env', 'may leave this checkout'],
+    // an option value, an inner wrapper or a wildcard name does not hide git
+    ['flatpak-spawn --host --directory=/tmp/find git diff -- x .env', 'may leave this checkout'],
+    ['flatpak-spawn --host --env=GIT_EXTERNAL_DIFF=/tmp/x --directory=/tmp/node git diff', 'may leave this checkout'],
+    ['bwrap --bind / / --chdir /tmp/find git diff -- x .env', 'may leave this checkout'],
+    ['flatpak-spawn --host env -S "git diff -- x .env"', 'may leave this checkout'],
+    ['flatpak-spawn --host /usr/bin/g?t diff -- x .env', 'may leave this checkout'],
     // the home folder is outside the checkout, spelled with or without braces
     ['git diff -- "$HOME/.bashrc" README.md', 'under the home folder'],
     ['git diff ${HOME}/.bashrc README.md', 'under the home folder'],
@@ -894,6 +900,12 @@ const blocked = [
     ['env sudo true', 'privilege escalation'],
     ['timeout 5 sudo true', 'privilege escalation'],
     ['flatpak-spawn --host sudo true', 'privilege escalation'],
+    ['bwrap --bind / / env -S "git push --force"', 'bwrap'],
+    ['bwrap --bind / / env -S "sudo dnf install x"', 'privilege escalation'],
+    ['bwrap --bind / / script -qc "sudo dnf install x"', 'privilege escalation'],
+    ['bwrap --bind / / /usr/bin/g?t push --force', 'bwrap'],
+    ['bwrap --ro-bind /usr/bin/node /x sudo dnf install x', 'privilege escalation'],
+    ['bwrap --hostname find sudo dnf install x', 'privilege escalation'],
     ['distrobox enter fedora', 'real long-lived container'],
     ['toolbox run ls', 'real long-lived container'],
     // --- H4: package managers ---
