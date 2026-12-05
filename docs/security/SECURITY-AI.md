@@ -202,8 +202,10 @@ Git commands that could run a program, or read or write a file:
   literal, existing directory inside the checkout (a relative one only when
   nothing else moved the shell first); and git after `popd`, `env -C`,
   `chroot`, `nsenter`, `unshare --wd` or `--root`, under `find -execdir` or
-  `systemd-run`, with `git -C` leading out of the checkout, or when an earlier
-  call left the shell outside it. Outside any repository `git diff` reads plain
+  `systemd-run`, `flatpak-spawn` or `bwrap` (whatever options they are given),
+  with `git -C` leading out of the checkout, or when an earlier call left the
+  shell outside it. A git file operand that starts with `$HOME`, `${HOME}` or
+  `~` is refused too, since it names a file outside the checkout. Outside any repository `git diff` reads plain
   files. `just`, `node --test` and `bats` are refused after a directory change,
   including one an earlier call made.
 
@@ -226,7 +228,7 @@ How it finds the commands to check:
   program it can match, and refused if it can match more than one.
 - **Wrappers:** the hook looks through a wrapper such as `env` (including
   `env -S`), `exec`, `timeout`, `xargs`, `flock`, `watch`, `taskset`, `chrt`,
-  `ionice`, `unshare`, `systemd-run` or `find -exec` to the command it runs,
+  `ionice`, `unshare`, `systemd-run`, `flatpak-spawn`, `bwrap` or `find -exec` to the command it runs,
   and into `eval` and `sh -c` strings. `xargs` running git, node or a shell is
   refused, because its arguments arrive at run time.
 - **Other programs:** behind a program the hook does not know, such as

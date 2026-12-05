@@ -25,6 +25,8 @@ function run(command, toolName = 'Bash', cwd = undefined) {
 }
 
 const allowed = [
+    // flatpak-spawn with no checked command behind it has nothing to look through to
+    'flatpak-spawn --host ls',
     // --- pre-approved test and read-only commands (see .claude/settings.json) ---
     'node --test',
     'node --test scripts/tests/',
@@ -780,6 +782,17 @@ const blocked = [
     ['git -C /tmp diff -- x .env', 'may leave this checkout'],
     ['git -C .. log -1', 'may leave this checkout'],
     ['git -C "$HOME" log -1', 'may leave this checkout'],
+    // flatpak-spawn and bwrap start their command outside this shell's folder and environment
+    ['flatpak-spawn --host --env=HOME=/tmp git log -1', 'may leave this checkout'],
+    ['flatpak-spawn --host --clear-env git log -1', 'may leave this checkout'],
+    ['flatpak-spawn --host --directory=/tmp git diff -- x .env', 'may leave this checkout'],
+    ['flatpak-spawn --host env -C /tmp git diff -- x .env', 'may leave this checkout'],
+    ['bwrap --bind / / --chdir /tmp git diff -- x .env', 'may leave this checkout'],
+    ['bwrap --dev-bind / / --chdir=/tmp git diff -- x .env', 'may leave this checkout'],
+    // the home folder is outside the checkout, spelled with or without braces
+    ['git diff -- "$HOME/.bashrc" README.md', 'under the home folder'],
+    ['git diff ${HOME}/.bashrc README.md', 'under the home folder'],
+    ['git diff -- ~/.bashrc ~/.profile', 'under the home folder'],
     ['git -C tests -C ../.. log -1', 'may leave this checkout'],
     ['cd tests && git -C unit log -1', 'may leave this checkout'],
     // --- wrapper options as getopt reads them: a packed (`-iu X`) or
