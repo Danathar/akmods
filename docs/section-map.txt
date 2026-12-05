@@ -324,6 +324,10 @@
   prose: unchecked: the placeholder key sizes and how the build workflows write the secrets
 ## 6. Reporting
   prose: narrative: how to report a security issue
+## 7. What the Bash guard refuses
+  joined: scripts/tests/gate-refusal-corpus.test.mjs
+## 8. What the Bash guard lets through
+  prose: unchecked: gate-refusal-corpus.test.mjs asserts the KNOWN_GAPS commands still pass, but nothing holds this text to that list
 
 [docs/strategy.md]
 ## What this fork is for
