@@ -17,7 +17,11 @@ name: Agent audit trail
 # after a colon, a dash or the word `because`, for example
 # `No issue: <reason>`, `No issue was filed here: <reason>` or
 # `No issue was filed for this gap because <reason>`. A bare `No issue`, or
-# "no issue" partway through a line, does not pass.
+# "no issue" partway through a line, does not pass. The same goes for a line that
+# starts with `Refs #N` or `Part of #N` (an issue of this repository) and gives
+# a reason after it on the same line, the hive's wording for deliberate partial
+# work. A bare `Refs #N`, another repository's issue, or a mention partway
+# through a line does not pass.
 #
 # The attribution requirement is also checked on open agent PRs, while the
 # body can still be fixed, by `agent-signature.yml` (scripts/check-pr-signature.mjs,

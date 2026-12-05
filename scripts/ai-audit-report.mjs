@@ -33,7 +33,9 @@
  *                  Hive App opened may instead say that no issue was filed:
  *                  a body line outside code fences that starts with
  *                  `No issue` and gives a reason after a colon, a dash or
- *                  the word `because`
+ *                  the word `because`, or that it is deliberate partial
+ *                  work: a line that starts with `Refs #N` or `Part of #N`
+ *                  (an issue of this repository) and gives a reason after it
  *   attribution    body carries an agent marker (see above), so a reader of
  *                  the PR can tell which agent wrote it
  *   human-merge    merged by a human account or by the Hive App itself (the
@@ -85,6 +87,12 @@ const MARKER_LINES = [
 // "follow-up" does not stand for a reason.
 const NO_ISSUE_LINE =
     /^No issue\b.*?(?:(?::|\u2014|\u2013|\s--?\s)\s*\S|\bbecause\b\s*\S)/i;
+
+// The hive's wording for deliberate partial work: `Refs #N` or `Part of #N`
+// (an issue of this repository, so no owner or repo before the `#`) with a
+// reason on the same line. A bare `Refs #N` has no letters after the number.
+const PARTIAL_LINE =
+    /^(?:Refs|Part of)\s+#\d+(?=[\s:;,.\u2013\u2014-])[^\n]*?\p{L}/iu;
 
 function lines(body) {
     return String(body ?? '').split(/\r?\n/);
@@ -187,13 +195,27 @@ export function saysNoIssue(pr) {
 }
 
 /**
+ * True when a PR the Hive App opened deliberately does not close its issue and
+ * says so: a body line outside code fences that starts with `Refs #N` or
+ * `Part of #N` and gives a reason on the same line. As in hasLinkedIssue,
+ * input without `closingIssuesReferences` is not trusted.
+ */
+export function saysPartialWork(pr) {
+    if (!isHiveApp(pr?.author)) return false;
+    if (!Array.isArray(pr.closingIssuesReferences)) return false;
+    return unfencedLines(pr.body).some((line) => PARTIAL_LINE.test(line));
+}
+
+/**
  * Checks one agent PR. Returns the list of violated requirement ids.
  * @param {object} pr
  */
 export function auditPr(pr) {
     const violations = [];
 
-    if (!hasLinkedIssue(pr) && !saysNoIssue(pr)) violations.push('linked-issue');
+    if (!hasLinkedIssue(pr) && !saysNoIssue(pr) && !saysPartialWork(pr)) {
+        violations.push('linked-issue');
+    }
     if (!findSignature(pr.body)) violations.push('attribution');
 
     // The Hive App merging an agent PR is the hive-serialized lane: allowed.
