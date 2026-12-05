@@ -603,8 +603,10 @@ function arithmeticNames(input) {
 }
 
 // A git operand that starts with the home folder, spelled `$HOME`, `${HOME}` or `~`
-// (also as the value of a long option, `--file=$HOME/x`).
-const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$\{?HOME\}?|~)(?:\/|$)/;
+// (also as the value of a long option, `--file=$HOME/x`). Any word starting with
+// `~` counts: bash expands `~name` to that user's home folder and `~-` to the
+// previous folder.
+const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$\{?HOME\}?(?:\/|$)|~)/;
 
 function checkGit(args, inlineEnv = {}, exported = {}) {
     // Walk global options to find the subcommand, vetting `-c key=value`.
