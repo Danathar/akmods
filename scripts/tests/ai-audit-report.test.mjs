@@ -11,6 +11,8 @@ import {
     main,
     parseArgs,
     renderMarkdown,
+    saysNoIssue,
+    saysPartialWork,
 } from '../ai-audit-report.mjs';
 
 const SIG = '— hive: agent=docs-writer backend=claude model=opus';
@@ -199,6 +201,9 @@ test('a Hive App PR may say it is deliberate partial work, with a reason', () =>
         'part of #357 - the rest waits for the owner',
         'REFS #357, the rest is out of scope',
         'Refs #357 \u2014 the rest is out of scope',
+        'Refs  #357: the rest waits',
+        'Refs\t#357: the rest waits',
+        'Part of  #357: the rest waits',
     ]) {
         assert.deepEqual(auditPr(unlinked(line)), [], line);
     }
@@ -236,6 +241,13 @@ test('only a PR the Hive App opened may use a partial-work line', () => {
     const p = unlinked('Refs #357: the rest waits');
     delete p.closingIssuesReferences;
     assert.deepEqual(auditPr(p), ['linked-issue']);
+});
+
+test('the no-issue and partial-work checks treat a missing PR as not saying so', () => {
+    for (const pr of [null, undefined]) {
+        assert.equal(saysNoIssue(pr), false, String(pr));
+        assert.equal(saysPartialWork(pr), false, String(pr));
+    }
 });
 
 test('bot-authored PR without signature line violates attribution', () => {
