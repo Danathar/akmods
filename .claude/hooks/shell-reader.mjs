@@ -490,6 +490,10 @@ function walkOne(input, visit) {
             const end = skipComment(input, i);
             walkBody(input.slice(i, end), visit);
             i = end - 1;
+        } else if (plain && c === '<' && input[i + 1] === '<' && input[i + 2] === '<') {
+            // A here-string: its word is read like any other, so a substitution in it runs.
+            // Stepping over only the first `<` would read `<<` and take the word as a delimiter.
+            i += 2;
         } else if (plain && c === '<' && input[i + 1] === '<' && input[i + 2] !== '<') {
             const h = readHeredocStart(input, i);
             if (h.delim) pending.push(h);

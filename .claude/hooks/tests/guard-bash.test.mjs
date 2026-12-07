@@ -404,6 +404,9 @@ const allowed = [
     "cat <<EOF\nit's \\$(git push --force origin main)\nEOF",
     "cat <<'EOF'\nit's $(git push --force origin main)\nEOF\ngit status",
     "echo '# it' # it's\ngit log -1",
+    // `<<<` is a here-string, not a here-document: its word is read, and a harmless one is allowed
+    'cat <<< "hello"',
+    'cat <<< "$(git log -1)"',
     'x=${line%% #*}; git status',
     '(( n = 1 << 2 ))\ngit status',
     // inside (( )) a # is a base and << a shift, so neither hides a later command;
@@ -1067,6 +1070,11 @@ const blocked = [
     ["cat <<EOF\nit's\n$(git push --force origin main)\nEOF", 'force push'],
     ["cat <<EOF\ndon't\n`git push --force origin main`\nEOF", 'force push'],
     ["cat <<EOF\nit's\nEOF\necho $(git push --force origin main)", 'force push'],
+    // `<<<` is a here-string, not a `<<` here-document: bash runs a substitution in its word
+    ['cat <<< "$(git push --force origin main)"', 'force push'],
+    ['cat <<< $(sudo true)', 'privilege escalation'],
+    ['cat <<<"$(sudo true)"', 'privilege escalation'],
+    ['cat <<< `sudo true`', 'privilege escalation'],
     ["cat <<A; cat <<'B'; cat <<C\nit's\nA\n$(ls)\nB\nit's $(git push --force origin main)\nC", 'force push'],
     ["echo \"$(echo a # it's\n)\"\ngit push --force origin main", 'force push'],
     ["git log -1 # $(git push --force origin main)", 'force push'],
