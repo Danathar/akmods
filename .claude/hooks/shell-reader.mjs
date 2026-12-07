@@ -630,6 +630,9 @@ export function closeParen(input, j) {
             q = d;
         } else if (d === '#' && word === '' && braces === 0) {
             j = skipComment(input, j) - 1; // a quote or paren in a comment is text
+        } else if (d === '<' && input[j + 1] === '<' && input[j + 2] === '<') {
+            endWord(); // a here-string, as in walkOne(): its word is no delimiter
+            j += 2;
         } else if (d === '<' && input[j + 1] === '<' && input[j + 2] !== '<') {
             endWord();
             const h = readHeredocStart(input, j);

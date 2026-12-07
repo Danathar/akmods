@@ -1075,6 +1075,8 @@ const blocked = [
     ['cat <<< $(sudo true)', 'privilege escalation'],
     ['cat <<<"$(sudo true)"', 'privilege escalation'],
     ['cat <<< `sudo true`', 'privilege escalation'],
+    // the `)` on the next line closes the substitution: `E` is the here-string word, not a delimiter
+    ['x=$(cat <<< E\n)\nE\ngit push origin main -f', 'force push'],
     ["cat <<A; cat <<'B'; cat <<C\nit's\nA\n$(ls)\nB\nit's $(git push --force origin main)\nC", 'force push'],
     ["echo \"$(echo a # it's\n)\"\ngit push --force origin main", 'force push'],
     ["git log -1 # $(git push --force origin main)", 'force push'],

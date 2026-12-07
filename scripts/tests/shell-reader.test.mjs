@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const READER_PATH = `${ROOT}.claude/hooks/shell-reader.mjs`;
-const READER_SHA256 = '17a00d4335a9dcb502a4ec33db495ccae42e830781e159101e3a6822d89e6a05';
+const READER_SHA256 = 'e1906948e61fccda4216ce3740037c6bb68a20d704a020ee51b150c729fcea5b';
 
 test('the shell reader is the canonical copy', () => {
     assert.equal(createHash('sha256').update(readFileSync(READER_PATH)).digest('hex'), READER_SHA256,
