@@ -490,6 +490,10 @@ function walkOne(input, visit) {
             const end = skipComment(input, i);
             walkBody(input.slice(i, end), visit);
             i = end - 1;
+        } else if (plain && c === '<' && input[i + 1] === '<' && input[i + 2] === '<') {
+            // A here-string: its word is read like any other, so a substitution in it runs.
+            // Stepping over only the first `<` would read `<<` and take the word as a delimiter.
+            i += 2;
         } else if (plain && c === '<' && input[i + 1] === '<' && input[i + 2] !== '<') {
             const h = readHeredocStart(input, i);
             if (h.delim) pending.push(h);
@@ -626,8 +630,13 @@ export function closeParen(input, j) {
             q = d;
         } else if (d === '#' && word === '' && braces === 0) {
             j = skipComment(input, j) - 1; // a quote or paren in a comment is text
+        } else if (d === '<' && input[j + 1] === '<' && input[j + 2] === '<') {
+            endWord(); // a here-string, as in walkOne(): its word is no delimiter
+            atCommand = false;
+            j += 2;
         } else if (d === '<' && input[j + 1] === '<' && input[j + 2] !== '<') {
             endWord();
+            atCommand = false;
             const h = readHeredocStart(input, j);
             if (h.delim) inner.push(h);
             j = h.next - 1;
@@ -658,7 +667,12 @@ export function closeParen(input, j) {
                 j += input[j + 1] === ';' && input[j + 2] === '&' ? 2 : 1;
                 top.state = 'pattern';
                 top.patternRead = false;
-            } else if (d !== ' ' && d !== '\t' && d !== '<' && d !== '>') {
+            } else if (d === '<' || d === '>') {
+                // A redirection's target, and any word after it, is no reserved word.
+                atCommand = false;
+                // `>&`, `<&` and `>|` are one operator: that `&` or `|` starts no command.
+                if (input[j + 1] === '&' || (d === '>' && input[j + 1] === '|')) j++;
+            } else if (d !== ' ' && d !== '\t') {
                 atCommand = true;
             }
         } else {

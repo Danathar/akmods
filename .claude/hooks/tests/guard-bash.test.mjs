@@ -404,6 +404,9 @@ const allowed = [
     "cat <<EOF\nit's \\$(git push --force origin main)\nEOF",
     "cat <<'EOF'\nit's $(git push --force origin main)\nEOF\ngit status",
     "echo '# it' # it's\ngit log -1",
+    // `<<<` is a here-string, not a here-document: its word is read, and a harmless one is allowed
+    'cat <<< "hello"',
+    'cat <<< "$(git log -1)"',
     'x=${line%% #*}; git status',
     '(( n = 1 << 2 ))\ngit status',
     // inside (( )) a # is a base and << a shift, so neither hides a later command;
@@ -1067,6 +1070,30 @@ const blocked = [
     ["cat <<EOF\nit's\n$(git push --force origin main)\nEOF", 'force push'],
     ["cat <<EOF\ndon't\n`git push --force origin main`\nEOF", 'force push'],
     ["cat <<EOF\nit's\nEOF\necho $(git push --force origin main)", 'force push'],
+    // `<<<` is a here-string, not a `<<` here-document: bash runs a substitution in its word
+    ['cat <<< "$(git push --force origin main)"', 'force push'],
+    ['cat <<< $(sudo true)', 'privilege escalation'],
+    ['cat <<<"$(sudo true)"', 'privilege escalation'],
+    ['cat <<< `sudo true`', 'privilege escalation'],
+    // the `)` on the next line closes the substitution: `E` is the here-string word, not a delimiter
+    ['x=$(cat <<< E\n)\nE\ngit push origin main -f', 'force push'],
+    // `< <(` is a redirection from a process substitution, not a here-string
+    ['cat < <(sudo true)', 'privilege escalation'],
+    // `case` after a redirection operator is its target: it opens no case statement
+    ['x=$(<<< case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(<<E case x in\nE\n)\ngit push origin main -f', 'force push'],
+    ['x=$(< case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(> case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(>& case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(>| case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(>\tcase x in)\ngit push origin main -f', 'force push'],
+    // the `(` of `>(` and `<(` still opens a paren, `<(<` included
+    ['echo "$(tee >(cat); sudo true)"', 'privilege escalation'],
+    ['echo "$(cat <(<f); sudo true)"', 'privilege escalation'],
+    // `<<<` ends the word before it: `esac<<<y` is `esac` and a here-string
+    ['x=$(case x in x) cat;; esac<<<y)\ngit push origin main -f', 'force push'],
+    // `<|` is no operator (bash rejects the line), so its `|` still starts a command
+    ['echo "$(true <|case y in y) sudo true;; esac)"', 'privilege escalation'],
     ["cat <<A; cat <<'B'; cat <<C\nit's\nA\n$(ls)\nB\nit's $(git push --force origin main)\nC", 'force push'],
     ["echo \"$(echo a # it's\n)\"\ngit push --force origin main", 'force push'],
     ["git log -1 # $(git push --force origin main)", 'force push'],
