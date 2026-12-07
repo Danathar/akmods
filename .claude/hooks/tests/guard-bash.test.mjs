@@ -1086,6 +1086,14 @@ const blocked = [
     ['x=$(> case x in)\ngit push origin main -f', 'force push'],
     ['x=$(>& case x in)\ngit push origin main -f', 'force push'],
     ['x=$(>| case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(>\tcase x in)\ngit push origin main -f', 'force push'],
+    // the `(` of `>(` and `<(` still opens a paren, `<(<` included
+    ['echo "$(tee >(cat); sudo true)"', 'privilege escalation'],
+    ['echo "$(cat <(<f); sudo true)"', 'privilege escalation'],
+    // `<<<` ends the word before it: `esac<<<y` is `esac` and a here-string
+    ['x=$(case x in x) cat;; esac<<<y)\ngit push origin main -f', 'force push'],
+    // `<|` is no operator (bash rejects the line), so its `|` still starts a command
+    ['echo "$(true <|case y in y) sudo true;; esac)"', 'privilege escalation'],
     ["cat <<A; cat <<'B'; cat <<C\nit's\nA\n$(ls)\nB\nit's $(git push --force origin main)\nC", 'force push'],
     ["echo \"$(echo a # it's\n)\"\ngit push --force origin main", 'force push'],
     ["git log -1 # $(git push --force origin main)", 'force push'],
