@@ -148,6 +148,17 @@ stated condition under which it should be deleted).
 - **Merge note:** upstream edits to `renovate.json` (new rules, presets) are taken as they are; keep this
   rule. If upstream adds its own `minimumReleaseAge`, keep the longer of the two for github-actions.
 
+### P8 - Renovate runs on this fork
+
+- **Files:** `renovate.json` (`forkProcessing`), `tests/unit/fork_patches.bats` (P8).
+- **What:** one added top-level setting, `"forkProcessing": "enabled"`.
+- **Why:** Renovate's hosted app normally skips a fork without it, so no update pull requests were opened
+  here and the P7 wait had nothing to act on. `Danathar/arch-bootc` sets the same. Approved by the owner
+  on #380. The setting does not install the app: Renovate also needs access to this repository, which
+  only the owner can grant.
+- **Merge note:** keep this line when taking upstream's `renovate.json` edits. Renovate may bump a file
+  shared with upstream before upstream does, which can conflict at the next sync.
+
 ---
 
 ## Temporary

@@ -245,3 +245,10 @@ STUB
     run jq -e 'has("minimumReleaseAge") | not' "${REPO_ROOT}/renovate.json"
     [ "${status}" -eq 0 ]
 }
+
+# covers: P8
+@test "P8: Renovate is enabled for this fork" {
+    run jq -r '.forkProcessing' "${REPO_ROOT}/renovate.json"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "enabled" ]
+}
