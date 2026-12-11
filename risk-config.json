@@ -1,5 +1,5 @@
 {
-    "$comment": "docs/risk-tiers.md is the human source; this file restates its tier table as data and scripts/check-policies.mjs fails when the two disagree (tier number, name, paths, required commands, review) or when a path matches no file in the repository. Tier 1 is the MOST dangerous tier. A file takes the most dangerous tier any of its globs matches. Paths are input to a classifier, not the classifier: a reviewer may raise a tier above the path match, never lower it. Unlisted files fall to default_tier (fail-closed: high). An optional 'pending' list exempts globs for files that have not landed yet from the must-match-a-file check; remove each entry once its file is on main.",
+    "$comment": "docs/risk-tiers.md is the human source; this file restates its tier table as data and scripts/check-policies.mjs fails when the two disagree (tier number, name, paths, required commands, review) or when a path matches no file in the repository. Tier 1 is the MOST dangerous tier. A file takes the most dangerous tier any of its globs matches. Paths are input to a classifier, not the classifier: a reviewer may raise a tier above the path match, never lower it. Unlisted files fall to default_tier (fail-closed: high). An optional 'pending' list exempts globs for files that have not landed yet from the must-match-a-file check; remove each entry once its file is on main. Review 'hive' means CI plus the hive's reviewer (owner decision 2026-11-23, applied here 2026-12-11); whatever the tier, the owner still reviews a new permission, token scope or secret, .github/rulesets/**, .github/CODEOWNERS, anything that reads, moves or uses a signing key, and LICENSE* (docs/risk-tiers.md).",
     "default_tier": 2,
     "tiers": [
         {
@@ -21,7 +21,7 @@
                 "node --test",
                 "actionlint"
             ],
-            "review": "owner"
+            "review": "hive"
         },
         {
             "tier": 2,
@@ -50,7 +50,7 @@
                 "actionlint",
                 "shellcheck"
             ],
-            "review": "owner"
+            "review": "hive"
         },
         {
             "tier": 3,
