@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '2d58479cda288644c1c1cf2052356316c986bafbd3ce6fb909c00c0fd1bb1be5';
+const CORPUS_SHA256 = '688e2326630edc7d7bbf240f78279133ab74a5f93a494f43278b453bf2ff6b75';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -44,7 +44,13 @@ const corpus = JSON.parse(raw.toString('utf8'));
 //       where a command name would stand. A command name that holds `$` could
 //       be `cd`, so it counts as a directory change and git is refused after
 //       it. Telling an array element from a command name would loosen that.
-const OVER_REFUSED = new Set(['allow-quoted-substitution-array']);
+//   dir-change-cdpath-allow-root  `CDPATH=/tmp; cd "$CLAUDE_PROJECT_DIR"`: git
+//       runs after a cd only when its target is one literal directory inside
+//       the checkout, and on a line that sets CDPATH a relative one must start
+//       with `./` too. A variable is not a literal path, so the cd counts as
+//       leaving the checkout, with or without CDPATH. Reading the variable's
+//       value would loosen that.
+const OVER_REFUSED = new Set(['allow-quoted-substitution-array', 'dir-change-cdpath-allow-root']);
 
 const KNOWN_GAPS = new Set([
     'plain-file-two-operands',
