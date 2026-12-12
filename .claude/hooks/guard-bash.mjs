@@ -855,8 +855,14 @@ function assignedArithmeticRefusal(command, segments, integers) {
             if (element) {
                 const text = word.includes(']') ? word : words.slice(k).join(' ');
                 const open = element[0].length;
-                for (const name of text.slice(open, closeDelimiter(text, open, '[', ']')).match(ARITHMETIC_NAME) ?? []) {
-                    const r = checkAssigned(name, word);
+                const r = subscriptRefusal(text, open, word);
+                if (r) return r;
+            }
+            // A quoted compound value (`declare -a a='([HOME=1]=x)'`, `local -a 'a=(...)'`) reaches
+            // here as one word that holds the whole list; every `[` in it may open a subscript.
+            if (/^[A-Za-z_][A-Za-z0-9_]*\+?=['"]?\(/.test(word)) {
+                for (let at = word.indexOf('['); at !== -1; at = word.indexOf('[', at + 1)) {
+                    const r = subscriptRefusal(word, at, word);
                     if (r) return r;
                 }
             }
