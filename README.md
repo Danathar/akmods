@@ -10,36 +10,52 @@
 [![AI assisted](https://img.shields.io/badge/AI-assisted-d29922)](#about-this-project)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
-OCI images providing a set of cached kernel RPMs and extra kernel modules to Universal Blue images. Used for better hardware support and consistent build process.
+A personal fork of [`ublue-os/akmods`](https://github.com/ublue-os/akmods). It exists to feed [`zfs-aurora-complex`](https://github.com/Danathar/zfs-aurora-complex), and it publishes no images of its own.
 
 ## Why This Fork Exists
 
-This is a personal fork of [`ublue-os/akmods`](https://github.com/ublue-os/akmods), kept in sync with upstream. It exists to feed [`zfs-aurora-complex`](https://github.com/Danathar/zfs-aurora-complex), which builds a signed Aurora DX image with ZFS kernel modules.
+This is a personal fork of [`ublue-os/akmods`](https://github.com/ublue-os/akmods), kept in sync with upstream. Upstream builds kernel modules (kmods) for [Universal Blue](https://universal-blue.org/) images, and caches them as container images (the akmods cache). This fork exists for one reason: to feed [`zfs-aurora-complex`](https://github.com/Danathar/zfs-aurora-complex), which builds a signed Aurora DX image with ZFS kernel modules.
 
-`zfs-aurora-complex` doesn't consume a published image from here — its CI clones this repo's source at a resolved commit (by default it floats on this repo's `main`; it can pin to an exact commit in its own `ci/defaults.json` to freeze against an upstream regression or reproduce a past build) and builds the shared ZFS akmods cache directly from this repo's `Justfile` and `build_files/zfs` scripts. That means any commit pushed to this fork's `main` becomes the source for that repo's next build, so beyond mirroring upstream this fork carries a load-bearing local patch:
+Anything pushed to this fork's `main` becomes the source of the next `zfs-aurora-complex` build.
 
-- `Justfile`: derive the published cache image name from `images.yaml`'s `.name` field (upstream hardcodes `akmods-<target>`), so the consuming repo controls the cache image name without patching the `Justfile` at build time
+How it works:
 
-See `zfs-aurora-complex`'s [`docs/akmods-fork-maintenance.md`](https://github.com/Danathar/zfs-aurora-complex/blob/main/docs/akmods-fork-maintenance.md) for the full sync and pin process.
+- `zfs-aurora-complex` does not pull an image from here. Its CI clones this repo's source at a resolved commit.
+- By default it follows `main`. It can pin an exact commit in its own `ci/defaults.json`, to avoid an upstream regression or to repeat an old build.
+- It then builds the shared ZFS akmods cache from this repo's `Justfile` and `build_files/zfs` scripts.
 
-Everything else about how this repo works (kmod groups, kernels built, usage) matches upstream and is documented below.
+Besides mirroring upstream, the fork carries one local patch that must not break:
+
+- `Justfile`: the cache image name comes from the `.name` field in `images.yaml`. Upstream hardcodes `akmods-<target>`. With this patch, `zfs-aurora-complex` sets the image name without patching the `Justfile` during its build. It publishes its ZFS akmods cache to `ghcr.io/danathar` through this repo's `just push`.
+
+For the full sync and pin process, see `zfs-aurora-complex`'s [`docs/akmods-fork-maintenance.md`](https://github.com/Danathar/zfs-aurora-complex/blob/main/docs/akmods-fork-maintenance.md).
+
+Everything else (kmod groups, kernels built, usage) matches upstream and is documented below.
 
 ## Supply-chain scorecard
 
-OpenSSF Scorecard runs on pushes to `main`, on a weekly schedule, and when branch protection changes. The workflow uploads SARIF for GitHub code scanning and writes a readable Markdown summary directly into the workflow run, so readers do not need to download or inspect the SARIF artifact.
+[OpenSSF Scorecard](https://scorecard.dev/) is a public security check for a repository. Here it runs on pushes to `main`, once a week, and when branch protection changes.
 
-To read the latest result, open the repository's **Actions** tab, choose **Scorecard supply-chain security**, and open the latest completed run. The run summary lists findings by check, including repeated workflow-permission findings that would otherwise be buried in SARIF.
+Each run uploads its findings to GitHub code scanning. It also writes a readable summary into the run itself, so you do not need to open the raw SARIF file.
 
-The Scorecard badge above tracks the public OpenSSF result for `ublue-os/akmods`. Fork-local runs may not publish to the public Scorecard API, but their Actions summaries and code-scanning uploads still reflect the fork's current state.
+To read the latest result:
+
+1. Open the **Actions** tab.
+2. Choose **Scorecard supply-chain security**.
+3. Open the latest completed run.
+
+The summary lists findings by check, including repeated workflow-permission findings.
+
+The Scorecard badge above shows the public result for `ublue-os/akmods`, not for this fork. Runs on this fork may not reach the public Scorecard API. Their summaries and code-scanning results still show this fork's current state.
 
 ## Maintained with Hive (ACMM L6)
 
-Maintenance of this fork is assisted by [Hivecommons Hive](https://github.com/hivecommons/hive) at ACMM level 6 (Autonomous). The fork is maintained by [@Danathar](https://github.com/Danathar). Upstream `ublue-os/akmods` is not managed by Hive.
+This fork is maintained by [@Danathar](https://github.com/Danathar) with help from [Hivecommons Hive](https://github.com/hivecommons/hive). Hive is a system of AI agents that look after a repository. ACMM is its scale of how much those agents may do on their own. This fork runs at level 6 (Autonomous). Upstream `ublue-os/akmods` is not managed by Hive.
 
-What L6 permits here:
+What level 6 allows here:
 
-- Agents file issues and open pull requests on this fork, and agent pull requests merge once required checks pass unless they carry `hold`. A push to `main` is the source of `zfs-aurora-complex`'s next build (see [Why This Fork Exists](#why-this-fork-exists)), so those checks are the gate. [`docs/branch-protection.md`](docs/branch-protection.md) lists the required checks and [`docs/risk-tiers.md`](docs/risk-tiers.md) says which changes need a human.
-- The reviewer agent backs each finding with a file and line and never merges, approves or closes a pull request.
+- Agents file issues and open pull requests on this fork. An agent pull request merges once the required checks pass, unless it carries the `hold` label. A push to `main` feeds the next `zfs-aurora-complex` build (see [Why This Fork Exists](#why-this-fork-exists)), so those checks are the gate. [`docs/branch-protection.md`](docs/branch-protection.md) lists the required checks. [`docs/risk-tiers.md`](docs/risk-tiers.md) says which changes need a human.
+- The reviewer agent backs each finding with a file and line. It never merges, approves or closes a pull request.
 - [`docs/multi-agent.md`](docs/multi-agent.md) describes how agents share the repo.
 
 Learn more: [Hive](https://github.com/hivecommons/hive) · [Hive Hub](https://hive.kubestellar.io) · [ACMM levels](https://github.com/hivecommons/hive#acmm-levels) · [full ACMM policy matrix](https://github.com/hivecommons/hive/blob/v4/src/docs/acmm-policy-matrix.md)
@@ -47,15 +63,15 @@ Learn more: [Hive](https://github.com/hivecommons/hive) · [Hive Hub](https://hi
 ## About this project
 
 > [!NOTE]
-> Work on this fork is done with AI assistance and should be treated cautiously. The upstream code it merges is Universal Blue's. This is a personal fork, not the official [`ublue-os/akmods`](https://github.com/ublue-os/akmods), and it publishes no images of its own (see [Why This Fork Exists](#why-this-fork-exists) and the "publish no images" callout under [How it's organized](#how-its-organized)). It comes as-is.
+> Work on this fork is AI-assisted, so treat it with care. It comes as-is. This is a personal fork, not the official [`ublue-os/akmods`](https://github.com/ublue-os/akmods). The upstream code it merges belongs to Universal Blue. This fork publishes no images of its own (see [Why This Fork Exists](#why-this-fork-exists) and the "publish no images" callout under [How it's organized](#how-its-organized)).
 
 ## How it's organized
 
 > **This fork's workflows publish no images.** Every `Build * akmods` workflow here is disabled, so
-> this repository's own CI builds and pushes nothing. `ghcr.io/danathar` is not empty, though —
-> `zfs-aurora-complex` drives this repo's `just push` to publish its own ZFS akmods cache there. The
-> sections below describe upstream's images, and the `ghcr.io/ublue-os/...` references in them are
-> correct as written — pull those. This fork is consumed as *source*, not as a registry. See
+> this repository's own CI builds and pushes nothing. `ghcr.io/danathar` is not empty, though:
+> `zfs-aurora-complex` uses this repo's `just push` to publish its own ZFS akmods cache there.
+> The sections below describe upstream's images. The `ghcr.io/ublue-os/...` references in them are
+> correct as written, so pull those. This fork is used as *source*, not as a registry. See
 > [Why This Fork Exists](#why-this-fork-exists) and [`FORK-PATCHES.md`](FORK-PATCHES.md).
 
 The [`akmods` images](https://github.com/orgs/ublue-os/packages?repo_name=akmods) are built and published daily by upstream. However, there's not a single image but several, given various kernels we now support.
