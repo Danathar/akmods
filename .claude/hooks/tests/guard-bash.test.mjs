@@ -1468,6 +1468,11 @@ const blocked = [
     [': {PATH}<<<x; git log -1', 'where git reads its global config'],
     ['exec {a[HOME=7]}>/dev/null; git log -p', 'where git reads its global config'],
     ['PATH[0]=10; git log -1', 'where git reads its global config'],
+    // the subscript of an array element is arithmetic (#396)
+    ['a[HOME=1]=x; git log -p', 'where git reads its global config'],
+    ['echo ${a[HOME=1]}; git log -p', 'where git reads its global config'],
+    ['[[ -v a[HOME=1] ]]; git log -p', 'where git reads its global config'],
+    ['a[GIT_CONFIG_COUNT=0]=x; git log -p', 'overwrites the GIT_CONFIG_'],
     // --- C2: a variable that expands outside the checkout, a folder swapped for a link (#392) ---
     ['git diff -- "$PWD/../x" README.md', 'under the home folder'],
     ['git diff $TMPDIR/x README.md', 'under the home folder'],

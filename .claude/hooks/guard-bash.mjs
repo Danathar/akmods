@@ -670,6 +670,12 @@ function arithmeticNames(input) {
             return undefined;
         }
         if (text[i] === '$' && text[i + 1] === '{') {
+            // the subscript of `${a[HOME=1]}` is arithmetic too
+            EXPANDED_PARAMETER.lastIndex = i;
+            if (EXPANDED_PARAMETER.test(text) && text[EXPANDED_PARAMETER.lastIndex] === '[') {
+                const open = EXPANDED_PARAMETER.lastIndex + 1;
+                names.push(...(text.slice(open, closeDelimiter(text, open, '[', ']')).match(ARITHMETIC_NAME) ?? []));
+            }
             const offset = substringOffset(text, i);
             if (offset !== -1) {
                 names.push(...(text.slice(offset, closeDelimiter(text, i + 2, '{', '}')).match(ARITHMETIC_NAME) ?? []));
@@ -831,6 +837,16 @@ function assignedArithmeticRefusal(command, segments, integers) {
             if (element && /\]\+?=/.test(word)) {
                 const r = checkAssigned(element[1], word);
                 if (r) return r;
+            }
+            // The subscript of `a[HOME=1]=x`, `read a[HOME=1]` or `[[ -v a[HOME=1] ]]` is
+            // arithmetic, so it assigns HOME. A subscript with spaces spans several words.
+            if (element) {
+                const text = word.includes(']') ? word : words.slice(k).join(' ');
+                const open = element[0].length;
+                for (const name of text.slice(open, closeDelimiter(text, open, '[', ']')).match(ARITHMETIC_NAME) ?? []) {
+                    const r = checkAssigned(name, word);
+                    if (r) return r;
+                }
             }
             if (tests && NUMBER_TEST.test(word)) {
                 for (const side of [words[k - 1], words[k + 1]]) {

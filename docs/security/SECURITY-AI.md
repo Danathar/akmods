@@ -202,7 +202,8 @@ Git commands that could run a program, or read or write a file:
   refused: `wait -p` naming it; a value given to an integer variable
   (`declare -i n; n=HOME=5`), and filling an integer variable with `read` or a
   similar command whatever the value; a descriptor variable such as
-  `exec {HOME}>/dev/null`; element 0 (`PATH[0]=x`); and a nameref pointing at
+  `exec {HOME}>/dev/null`; element 0 (`PATH[0]=x`); the subscript of an array element, which is
+  arithmetic (`a[HOME=1]=x`, `${a[HOME=1]}`, `[[ -v a[HOME=1] ]]`); and a nameref pointing at
   it (`declare -n r=HOME`), along with a nameref with no target and `for` over
   a nameref. `command`'s own options do not hide the command behind them
   (`command -p printf -v HOME 1`). Assigning a `GIT_CONFIG_*` variable with
