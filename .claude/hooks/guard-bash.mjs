@@ -597,6 +597,18 @@ function variableName(word) {
 
 const ARITHMETIC_NAME = /(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*/g;
 
+/**
+ * The refusal for a name inside the `[...]` that opens at `from` in `text`, or null.
+ * A subscript is arithmetic, so `a[HOME=1]` assigns HOME.
+ */
+function subscriptRefusal(text, from, what) {
+    for (const name of text.slice(from, closeDelimiter(text, from, '[', ']')).match(ARITHMETIC_NAME) ?? []) {
+        const r = checkAssigned(name, what);
+        if (r) return r;
+    }
+    return null;
+}
+
 /** The variables `wait -p NAME` assigns, also spelled `-pNAME` or `-fnp NAME`. */
 function waitAssigns(args) {
     const names = [];
@@ -845,6 +857,16 @@ function assignedArithmeticRefusal(command, segments, integers) {
                 const open = element[0].length;
                 for (const name of text.slice(open, closeDelimiter(text, open, '[', ']')).match(ARITHMETIC_NAME) ?? []) {
                     const r = checkAssigned(name, word);
+                    if (r) return r;
+                }
+            }
+            // The `[sub]=value` elements of `a=([HOME=1]=x)`, `a+=(...)` and `declare -a a=(...)`:
+            // the reader ends the segment at the `(`, so each element is a word of its own.
+            if (/^\[[^[]/.test(word) || word === '[') {
+                const text = words.slice(k).join(' ');
+                const close = closeDelimiter(text, 1, '[', ']');
+                if (/^\+?=/.test(text.slice(close + 1))) {
+                    const r = subscriptRefusal(text, 1, word);
                     if (r) return r;
                 }
             }
@@ -2265,6 +2287,13 @@ function checkSegment(words, state) {
     for (const name of assignedNames(cmd, args)) {
         const r = checkAssigned(name, `${cmd} ${name}`);
         if (r) return r;
+        // `printf -va[HOME=1] x` and `read -aa[HOME=1]` assign through a subscript too
+        const open = name.indexOf('[');
+        if (open !== -1) {
+            const text = name.includes(']') ? name : args.slice(args.indexOf(name)).join(' ');
+            const s = subscriptRefusal(text, open + 1, `${cmd} ${name}`);
+            if (s) return s;
+        }
     }
     // `unset GIT_CONFIG_COUNT` removes the settings env for every later command,
     // and so do `unset ${!GIT_CONFIG@}` and `v=GIT_CONFIG_COUNT; unset $v`.
