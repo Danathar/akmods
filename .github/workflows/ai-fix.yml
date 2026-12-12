@@ -208,7 +208,7 @@ jobs:
       # mention is needed.
       - name: Apply the fix
         if: steps.target.outputs.proceed == 'true' && steps.auth.outputs.configured == 'true'
-        uses: anthropics/claude-code-action@1d6de8cb0c237e7c15e9e1bdf973826ebae490cc # v1.0.248
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         env:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
           TARGET_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
