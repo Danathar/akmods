@@ -114,3 +114,22 @@ test('a cancelled check is written into the open issue and does not close it', (
     assert.deepEqual(calls.map((c) => c.slice(0, 2).join(' ')), ['issue list', 'issue comment']);
     assert.match(calls[1][calls[1].indexOf('--body') + 1], /e2e \(cancelled\)/);
 });
+
+// The shared refusal corpus is a copy of the canonical file in
+// Danathar/atomic-image-builder. The corpus test pins the copy's hash, which
+// catches a local edit but not a copy that has fallen behind its original, so
+// the nightly run compares it with that repository's main (#393).
+test('the policies job compares the shared refusal corpus with atomic-image-builder', () => {
+    const lines = workflow.split('\n');
+    const at = lines.findIndex((l) => l === '      - name: Compare the shared refusal corpus with atomic-image-builder');
+    assert.notEqual(at, -1, 'nightly-compliance.yml no longer compares the shared refusal corpus');
+    const next = lines.findIndex((l, i) => i > at && /^ {6}- name:|^ {2}[\w-]+:/.test(l));
+    const step = lines.slice(at, next === -1 ? lines.length : next).join('\n');
+    assert.match(step, /CORPUS: tests\/fixtures\/gate-refusal-corpus\.json/);
+    assert.match(step, /repos\/Danathar\/atomic-image-builder\/contents\/\$CORPUS/);
+    assert.match(step, /sha256sum "\$CORPUS"/);
+    assert.match(step, /exit 1/);
+    // It must live in the job that has the repository checked out.
+    const job = [...lines.slice(0, at)].reverse().find((l) => /^ {2}[\w-]+:/.test(l));
+    assert.equal(job, '  policies:');
+});

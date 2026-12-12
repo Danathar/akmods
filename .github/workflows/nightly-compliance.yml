@@ -10,7 +10,9 @@ name: Nightly compliance
 #   - shellcheck via tests/lint-shellcheck.sh (two tiers)
 #   - actionlint
 #   - node scripts/check-policies.mjs, and a compare of the check-policies
-#     corpus with its canonical copy in Danathar/dns-failover
+#     corpus with its canonical copy in Danathar/dns-failover and of the
+#     shared refusal corpus with its canonical copy in
+#     Danathar/atomic-image-builder
 #   - tests/e2e/run.sh in a Fedora container (no kernel download, no build)
 #
 # On a scheduled or manual run on main the `report` job keeps ONE tracking
@@ -177,6 +179,25 @@ jobs:
             exit 1
           fi
           echo "$CORPUS matches Danathar/dns-failover main ($got)."
+
+      # tests/fixtures/gate-refusal-corpus.json is a byte-identical copy of the
+      # canonical file in Danathar/atomic-image-builder. The corpus test pins
+      # the copy's hash, which catches a local edit but not a copy that has
+      # fallen behind its original, so this compares it with that repository's
+      # main.
+      - name: Compare the shared refusal corpus with atomic-image-builder
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CORPUS: tests/fixtures/gate-refusal-corpus.json
+        run: |
+          set -euo pipefail
+          want=$(gh api "repos/Danathar/atomic-image-builder/contents/$CORPUS" -H 'Accept: application/vnd.github.raw' | sha256sum | cut -d' ' -f1)
+          got=$(sha256sum "$CORPUS" | cut -d' ' -f1)
+          if [ "$got" != "$want" ]; then
+            echo "::error::$CORPUS is $got; Danathar/atomic-image-builder main has $want. Copy the file from there and update CORPUS_SHA256 in scripts/tests/gate-refusal-corpus.test.mjs."
+            exit 1
+          fi
+          echo "$CORPUS matches Danathar/atomic-image-builder main ($got)."
 
   e2e:
     name: E2E (fedora container)
