@@ -197,17 +197,30 @@ Git commands that could run a program, or read or write a file:
   `export`, `declare`, `typeset`, `local` or `readonly`, with `read`,
   `mapfile`, `readarray`, `getopts`, `printf -v`, `let`, `for` or `select`, or
   by naming it in an arithmetic command or expansion (even one that only reads
-  it). Assigning a `GIT_CONFIG_*` variable with `read` and the other commands
-  after it in that list, or in arithmetic, is refused too.
+  it), including the legacy `$[ ]` form, the offset or length of a substring
+  (`${x:HOME=1}`), and either side of a `[[ ]]` number test such as `-eq`. Also
+  refused: `wait -p` naming it; a value given to an integer variable
+  (`declare -i n; n=HOME=5`), and filling an integer variable with `read` or a
+  similar command whatever the value; a descriptor variable such as
+  `exec {HOME}>/dev/null`; element 0 (`PATH[0]=x`); and a nameref pointing at
+  it (`declare -n r=HOME`), along with a nameref with no target and `for` over
+  a nameref. `command`'s own options do not hide the command behind them
+  (`command -p printf -v HOME 1`). Assigning a `GIT_CONFIG_*` variable with
+  `read` and the other commands after it in that list, or in arithmetic, is
+  refused too.
 - **Changing directory:** git after `cd` or `pushd`, unless the target is one
   literal, existing directory inside the checkout (a relative one only when
   nothing else moved the shell first); and git after `popd`, `env -C`,
   `chroot`, `nsenter`, `unshare --wd` or `--root`, under `find -execdir` or
   `systemd-run`, `flatpak-spawn` or `bwrap` (whatever options they are given),
   with `git -C` leading out of the checkout, or when an earlier call left the
-  shell outside it. Any git argument that starts with `$HOME`, `${HOME}` or `~`
-  (including an option value, such as `git -C "$HOME"`) is refused too, since
-  it names a path under the home folder. Outside any repository `git diff` reads
+  shell outside it. On a line that mentions `ln`, `mv` or `cp`, every `cd`,
+  `pushd` or `popd` counts as leaving the checkout and `git -C` is refused,
+  since they can swap a folder for a link out of it first. Any git argument
+  that starts with `$HOME`, `${HOME}` or `~` (including an option value, such
+  as `git -C "$HOME"`) is refused too, since it names a path under the home
+  folder, and so is one that starts with `$PWD`, `$OLDPWD` or `$TMPDIR`, which
+  can name a path outside the checkout. Outside any repository `git diff` reads
   plain files. `just`, `node --test` and `bats` are refused after a directory
   change, including one an earlier call made.
 

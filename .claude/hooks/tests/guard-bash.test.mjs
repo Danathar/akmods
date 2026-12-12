@@ -413,6 +413,15 @@ const allowed = [
     // a plain line holding (( )) still runs
     '(( x = 16#ff )); git status',
     "(( n = 1 << 2 )) # it's\ngit status",
+    // an integer variable given a plain number, a descriptor variable git does
+    // not read, a default-value form, a nameref to another name, `wait` without
+    // -p, and ln, mv or cp on a line with no directory change (#392)
+    'declare -i n=1; git log -p',
+    'exec {fd}>/dev/null; git log -1',
+    'x=abc; echo "${x:-HOME}"; git log -1',
+    'declare -n r=out; git status',
+    'wait -n; git status',
+    'cp README.md /tmp/x && git log -1',
 ];
 
 // [command, fragment that must appear (case-insensitive) in stderr]
@@ -1438,6 +1447,34 @@ const blocked = [
     ['git diff --no-ind /etc/passwd /dev/null', 'writes a file'],
     ['git log --ext -p', 'writes a file'],
     ['git grep --op=vim foo', 'writes a file'],
+    // --- T6, T7: newer ways to assign HOME, PATH or a GIT_CONFIG_* variable (#392) ---
+    ['wait -p PATH; git log -1', 'where git reads its global config'],
+    ['wait -fnp PATH; git log -1', 'where git reads its global config'],
+    ['command -p printf -v HOME 1; git log -p', 'where git reads its global config'],
+    ['echo $[HOME=7]; git log -p', 'where git reads its global config'],
+    ['x=abc; y="${x:HOME=1}"; git log -p', 'where git reads its global config'],
+    ['x=abc; echo ${x:0:HOME=1}; git log -p', 'where git reads its global config'],
+    ['[[ x=HOME=1 -eq 1 ]]; git log -p', 'where git reads its global config'],
+    ['declare -i n=HOME=1; git log -p', 'where git reads its global config'],
+    ['declare -i n; n=HOME=5; git log -p', 'where git reads its global config'],
+    ['declare -i n; read n; git log -p', 'integer variable'],
+    ['declare -i n; x=${n:=$y}; git log -p', 'integer variable'],
+    ['f() { local -i n=GIT_CONFIG_COUNT=0; }; f; git log -p', 'overwrites the GIT_CONFIG_'],
+    ['declare -n r=HOME; r=/tmp; git log -p', 'where git reads its global config'],
+    ['f() { local -n r=GIT_CONFIG_COUNT; r=0; }; f; git log -p', 'overwrites the GIT_CONFIG_'],
+    ['declare -n r; r=HOME; git log -p', 'reference with no target'],
+    ['declare -n r=x; for r in HOME; do r=/tmp; done; git log -p', 'over a reference'],
+    ['exec {HOME}>/dev/null; git log -p', 'where git reads its global config'],
+    [': {PATH}<<<x; git log -1', 'where git reads its global config'],
+    ['exec {a[HOME=7]}>/dev/null; git log -p', 'where git reads its global config'],
+    ['PATH[0]=10; git log -1', 'where git reads its global config'],
+    // --- C2: a variable that expands outside the checkout, a folder swapped for a link (#392) ---
+    ['git diff -- "$PWD/../x" README.md', 'under the home folder'],
+    ['git diff $TMPDIR/x README.md', 'under the home folder'],
+    ['git diff "$OLDPWD/x" README.md', 'under the home folder'],
+    ['mv tests t2 && mv out tests && cd tests && git diff -- .profile .bashrc', 'ln, mv or cp'],
+    ['mv tests t2 && mv out tests && git -C tests diff -- .profile .bashrc', 'ln, mv or cp'],
+    ['ln -s /tmp tests/x; y="$(cd tests && git log -1)"', 'ln, mv or cp'],
 ];
 
 for (const command of allowed) {
