@@ -1483,6 +1483,13 @@ const blocked = [
     ["declare -a 'a=([HOME=1]=x)'; git log -p", 'where git reads its global config'],
     ["typeset -a a='([HOME=1]=x)'; git log -p", 'where git reads its global config'],
     ["f() { local -a a='([HOME=1]=x)'; }; f; git log -p", 'where git reads its global config'],
+    ["declare -a a='([H\"\"OME=1]=x)'; git log -p", 'where git reads its global config'],
+    ["declare -a a='([H\\OME=1]=x)'; git log -p", 'where git reads its global config'],
+    ["declare -a a=\"([H''OME=1]=x)\"; git log -p", 'where git reads its global config'],
+    ["x=HOME; declare -a a='([$x=1]=x)'; git log -p", 'where git reads its global config'],
+    ['declare -a a=$(cat f); git log -p', 'where git reads its global config'],
+    ['declare -a a="$(cat f)"; git log -p', 'where git reads its global config'],
+    ['local -A a=`cat f`; git log -p', 'where git reads its global config'],
     ['a=([0]=y [ HOME=1 ]=x); git log -p', 'where git reads its global config'],
     ['a=([GIT_CONFIG_COUNT=0]=x); git log -p', 'overwrites the GIT_CONFIG_'],
     // --- C2: a variable that expands outside the checkout, a folder swapped for a link (#392) ---

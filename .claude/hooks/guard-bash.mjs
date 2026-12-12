@@ -803,6 +803,18 @@ function blockIntegerInput(what) {
     );
 }
 
+function blockCompoundInput(what) {
+    return block(
+        `Blocked: \`${what}\` gives an array a compound value this hook cannot read, ` +
+            'and bash evaluates the subscript of each element as arithmetic, which can assign any variable (where git reads its global config, for one).'
+    );
+}
+
+// True for the words before a value when they declare an array: `declare -a`, `local -A`, `typeset -a`.
+function arrayDeclaration(before) {
+    return before.some((w) => /^(declare|local|typeset)$/.test(w)) && before.some((w) => /^-[A-Za-z]*[aA]/.test(w));
+}
+
 // Inside `[[ ]]` both sides of -eq, -ne, -lt, -le, -gt and -ge are arithmetic,
 // so `[[ x=HOME=1 -eq 1 ]]` assigns HOME. The reader ends a segment at `&&`,
 // `||` and parens, so the words next to the operator are read on any line that
@@ -860,11 +872,23 @@ function assignedArithmeticRefusal(command, segments, integers) {
             }
             // A quoted compound value (`declare -a a='([HOME=1]=x)'`, `local -a 'a=(...)'`) reaches
             // here as one word that holds the whole list; every `[` in it may open a subscript.
-            if (/^[A-Za-z_][A-Za-z0-9_]*\+?=['"]?\(/.test(word)) {
+            // Bash parses the value again, removing quotes and expanding `$` inside each
+            // subscript (`'([H""OME=1]=x)'`, `'([$x=1]=x)'`), so text it would rewrite is refused. The
+            // reader removes one layer of quotes, and an unquoted `(` ends the word, so any text
+            // after the `(` here was quoted.
+            const compound = /^[A-Za-z_][A-Za-z0-9_]*\+?=['"]?\(/.exec(word);
+            if (compound) {
+                if (word.includes('[') && /["'\\$`]/.test(word.slice(compound[0].length))) {
+                    return blockCompoundInput(word);
+                }
                 for (let at = word.indexOf('['); at !== -1; at = word.indexOf('[', at + 1)) {
-                    const r = subscriptRefusal(word, at, word);
+                    const r = subscriptRefusal(word, at + 1, word);
                     if (r) return r;
                 }
+            }
+            // `declare -a a=$(cat f)`: a compound value from an expansion may hold `[HOME=1]=x`.
+            if (/^[A-Za-z_][A-Za-z0-9_]*\+?=['"]?[$`]/.test(word) && arrayDeclaration(words.slice(0, k))) {
+                return blockCompoundInput(word);
             }
             // The `[sub]=value` elements of `a=([HOME=1]=x)`, `a+=(...)` and `declare -a a=(...)`:
             // the reader ends the segment at the `(`, so each element is a word of its own.
@@ -2293,7 +2317,7 @@ function checkSegment(words, state) {
     for (const name of assignedNames(cmd, args)) {
         const r = checkAssigned(name, `${cmd} ${name}`);
         if (r) return r;
-        // `printf -va[HOME=1] x` and `read -aa[HOME=1]` assign through a subscript too
+        // `printf -va[HOME=1] x` and `read a[HOME=1]` assign through a subscript too
         const open = name.indexOf('[');
         if (open !== -1) {
             const text = name.includes(']') ? name : args.slice(args.indexOf(name)).join(' ');
