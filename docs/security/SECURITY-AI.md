@@ -74,7 +74,7 @@ there, nor push to it. Every `gh` write command targets
 whatever the clone defaults to. `policies/repo-target.json` fails CI on a
 write command without the flag in fork-local files. Edits to upstream-owned
 files (`Justfile`, `build_files/`, `images.yaml`, existing workflows) need a
-`FORK-PATCHES.md` entry and the owner's review; prefer new fork-local files.
+`FORK-PATCHES.md` entry and the hive's review; prefer new fork-local files.
 Load-bearing patches P1 (`org: danathar`), P2 (`AKMODS_IMAGE_NAME` / name from
 `images.yaml`), T6 and T7 are asserted by `policies/fork-patches.json`.
 
@@ -100,8 +100,9 @@ Load-bearing patches P1 (`org: danathar`), P2 (`AKMODS_IMAGE_NAME` / name from
   `auto-issues.yml`, `auto-qa.yml` and `nightly-compliance.yml` hold
   `issues: write`. `scripts/tests/workflow-token-scopes.test.mjs` fails when a
   workflow's write scopes and this section disagree.
-- Agents never merge. They open PRs; the owner (or the Hive serialized merge
-  lane after required checks pass) merges.
+- Agents never merge. They open PRs; the Hive serialized merge lane merges
+  after required checks and the hive's review pass. The owner merges only the
+  owner-review paths listed in [risk-tiers.md](../risk-tiers.md).
 - Agents run only the checks listed in `AGENTS.md`. Do not run `just build`,
   `just push`, `just manifest` or anything that signs, pushes or downloads
   kernels on a workstation; container verification happens in CI.

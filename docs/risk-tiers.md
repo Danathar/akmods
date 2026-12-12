@@ -16,8 +16,8 @@ the table cannot drift. Edit both in the same pull request.
 
 | Tier | Name | Paths | Required commands | Review |
 | --- | --- | --- | --- | --- |
-| 1 | critical | `certs/**`, `cosign.pub`, `.github/CODEOWNERS`, `.github/rulesets/**`, `policies/**`, `scripts/check-policies.mjs`, `risk-config.json`, `.claude/settings.json`, `.claude/hooks/**` | `node scripts/check-policies.mjs`, `node --test`, `actionlint` | `owner` |
-| 2 | high | `.github/workflows/**`, `Containerfile.in`, `Justfile`, `images.yaml`, `build_files/prep/**`, `build_files/post/**`, `build_files/zfs/**`, `FORK-PATCHES.md`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursor/rules/**`, `.github/prompts/**`, `.claude/**`, `docs/risk-tiers.md`, `docs/security/**` | `node scripts/check-policies.mjs`, `node --test`, `actionlint`, `shellcheck` | `owner` |
+| 1 | critical | `certs/**`, `cosign.pub`, `.github/CODEOWNERS`, `.github/rulesets/**`, `policies/**`, `scripts/check-policies.mjs`, `risk-config.json`, `.claude/settings.json`, `.claude/hooks/**` | `node scripts/check-policies.mjs`, `node --test`, `actionlint` | `hive` |
+| 2 | high | `.github/workflows/**`, `Containerfile.in`, `Justfile`, `images.yaml`, `build_files/prep/**`, `build_files/post/**`, `build_files/zfs/**`, `FORK-PATCHES.md`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursor/rules/**`, `.github/prompts/**`, `.claude/**`, `docs/risk-tiers.md`, `docs/security/**` | `node scripts/check-policies.mjs`, `node --test`, `actionlint`, `shellcheck` | `hive` |
 | 3 | medium | `build_files/**`, `fetch-kernel.sh`, `workflow-templates/**`, `files/**`, `renovate.json`, `scripts/**`, `tests/**`, `.github/scripts/**`, `.github/labeler.yml`, `.github/auto-qa-tuning.json`, `.shellcheckrc`, `.coverage-thresholds.json` | `shellcheck`, `node --test` | `ci` |
 | 4 | low | `docs/**`, `*.md`, `.editorconfig`, `.gitignore`, `.gitattributes`, `.devcontainer.json`, `.github/ISSUE_TEMPLATE/**`, `.github/pull_request_template.md` | none | `ci` |
 
@@ -28,8 +28,16 @@ Rules for reading the table:
 - A file that matches nothing is **tier 2 (high)**: unknown is not safe.
 - Globs are anchored over repository-relative paths; `*` stays inside one
   directory, `**` crosses directories.
-- `Review: owner` means the repository owner reads the change before merge.
-  `ci` means green required checks are enough.
+- `Review: hive` means CI plus the hive's reviewer: green required checks and
+  the hive's review, then the hive merges. `ci` means green required checks
+  are enough.
+- Whatever the tier, the repository owner still reviews exactly these: a new
+  permission, token scope or secret; `.github/rulesets/**`;
+  `.github/CODEOWNERS`; anything that reads, moves or uses a signing key
+  (`certs/**`, `cosign.pub`, and the signing steps in `Containerfile.in`,
+  `build_files/prep/**` and `build_files/post/**`); and `LICENSE*`.
+- Owner decision 2026-11-23, applied here 2026-12-11: routine changes merge on
+  CI and the hive's review.
 - A glob for a file that has not landed yet may be listed under `pending` in
   `risk-config.json`, which exempts it from the must-match-a-file check. Remove
   the entry once the file is on `main`; there are none today.
