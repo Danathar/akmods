@@ -813,7 +813,8 @@ function blockCompoundInput(what) {
 }
 
 /**
- * True for the words before a value when they declare an array: `declare -a`, `local -A`, `typeset -a`.
+ * True for the words before a value when they declare an array: `declare -a`, `local -A`,
+ * `typeset -a`, `readonly -a` and `export -a`.
  */
 function arrayDeclaration(before) {
     const at = before.findIndex((w) => ATTRIBUTE_BUILTINS.has(w));
@@ -821,13 +822,30 @@ function arrayDeclaration(before) {
 }
 
 /**
- * Names the line makes an array: `a=(...)`, `a+=(...)` and `declare -a a`. A later
- * `declare a=$(cat f)` on one of them reads its value as a compound list.
+ * Names the line makes an array: `a=(...)`, `a+=(...)`, `a[0]=x`, `declare -a a`,
+ * `read -a a` and `mapfile a` (`MAPFILE` without a name). A later `declare a=$(cat f)`
+ * on one of them reads its value as a compound list.
  */
 function arrayNames(command, segments) {
     const names = new Set();
     for (const m of command.matchAll(/(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\+?=\(/g)) names.add(m[1]);
+    for (const m of command.matchAll(/(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\[[^\]]*\]\+?=/g)) names.add(m[1]);
     for (const words of segments) {
+        const reader = words.findIndex((w) => w === 'read');
+        if (reader !== -1) {
+            // `read -a a`, `read -ra a`: the word after an option cluster that holds `a`
+            for (let k = reader + 1; k < words.length - 1; k++) {
+                if (/^-[A-Za-z]*a$/.test(words[k]) && /^[A-Za-z_][A-Za-z0-9_]*/.test(words[k + 1])) {
+                    names.add(variableName(words[k + 1]));
+                }
+            }
+        }
+        const filler = words.findIndex((w) => w === 'mapfile' || w === 'readarray');
+        if (filler !== -1) {
+            // the last plain word is the array; the options before it may take a value (`-n 3`, `-d ,`)
+            const last = words[words.length - 1];
+            names.add(/^[A-Za-z_][A-Za-z0-9_]*$/.test(last) && words.length - 1 > filler ? last : 'MAPFILE');
+        }
         const at = words.findIndex((w) => ATTRIBUTE_BUILTINS.has(w));
         if (at === -1 || !arrayDeclaration(words)) continue;
         for (const a of words.slice(at + 1)) {
@@ -853,7 +871,8 @@ const DESCRIPTOR_VARIABLE = /^\{([A-Za-z_][A-Za-z0-9_]*)(?:\[([\s\S]*)\])?\}$/;
 
 /**
  * The refusal for an integer variable's value, an integer test, an array
- * element 0 or a descriptor variable that git would see, or null.
+ * element 0, a subscript, a quoted compound value, an array filled from an
+ * expansion or a descriptor variable that git would see, or null.
  */
 function assignedArithmeticRefusal(command, segments, integers) {
     const unread = [...integers].find((name) => /[$`]/.test(name));
@@ -904,7 +923,11 @@ function assignedArithmeticRefusal(command, segments, integers) {
             const compound = /^[A-Za-z_][A-Za-z0-9_]*\+?=['"]?\(/.exec(word);
             if (compound) {
                 const rest = word.slice(compound[0].length);
-                if (/[$`]/.test(rest) || (word.includes('[') && /["'\\]/.test(rest))) {
+                const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(word)[0];
+                const before = words.slice(0, k);
+                // only an array's list is read as subscripts; `msg="(at $PWD)"` is a plain string
+                const listing = arrayDeclaration(before) || (before.some((w) => ATTRIBUTE_BUILTINS.has(w)) && arrays.has(name));
+                if ((listing && /[$`]/.test(rest)) || (word.includes('[') && /["'\\]/.test(rest))) {
                     return blockCompoundInput(word);
                 }
                 for (let at = word.indexOf('['); at !== -1; at = word.indexOf('[', at + 1)) {

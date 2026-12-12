@@ -25,6 +25,9 @@ function run(command, toolName = 'Bash', cwd = undefined) {
 }
 
 const allowed = [
+    // a plain string that holds `(` and `$` is not an array's list
+    'msg="(at $PWD)"; echo "$msg"',
+    'x="($y)"; git status',
     // flatpak-spawn with no checked command behind it has nothing to look through to
     'flatpak-spawn --host ls',
     // --- pre-approved test and read-only commands (see .claude/settings.json) ---
@@ -1488,6 +1491,9 @@ const blocked = [
     ["declare -a a=\"([H''OME=1]=x)\"; git log -p", 'where git reads its global config'],
     ["x=HOME; declare -a a='([$x=1]=x)'; git log -p", 'where git reads its global config'],
     ['declare -a a=$(cat f); git log -p', 'where git reads its global config'],
+    ['x=$(cat f); a[0]=1; declare a=$x; git log -p', 'where git reads its global config'],
+    ['x=$(cat f); read -a a < g; declare a=$x; git log -p', 'where git reads its global config'],
+    ['x=$(cat f); mapfile -t a < g; declare a=$x; git log -p', 'where git reads its global config'],
     ['declare -a a="$(cat f)"; git log -p', 'where git reads its global config'],
     ['local -A a=`cat f`; git log -p', 'where git reads its global config'],
     ['a=([0]=y [ HOME=1 ]=x); git log -p', 'where git reads its global config'],

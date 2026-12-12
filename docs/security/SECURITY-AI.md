@@ -203,12 +203,19 @@ Git commands that could run a program, or read or write a file:
   (`declare -i n; n=HOME=5`), and filling an integer variable with `read` or a
   similar command whatever the value; a descriptor variable such as
   `exec {HOME}>/dev/null`; element 0 (`PATH[0]=x`); the subscript of an array element, which is
-  arithmetic (`a[HOME=1]=x`, `${a[HOME=1]}`, `[[ -v a[HOME=1] ]]`, `a=([HOME=1]=x)` also quoted after `declare -a`, `printf -v a[HOME=1]`, `read a[HOME=1]`); a quoted compound value with a subscript and a quote, backslash, `$` or backtick after the `(` (`a=('[$x=1]=y')`); a quoted compound value with an expansion (`declare -a a="($x)"`); an array declared from an expansion (`declare -a a=$(cat f)`, `local -A a="$x"`, `readonly -a`, `export -a`, or a name made an array earlier on the line: `a=(); declare a=$(cat f)`), whatever it holds; and a nameref pointing at
-  it (`declare -n r=HOME`), along with a nameref with no target and `for` over
-  a nameref. `command`'s own options do not hide the command behind them
-  (`command -p printf -v HOME 1`). Assigning a `GIT_CONFIG_*` variable with
-  `read` and the other commands after it in that list, or in arithmetic, is
-  refused too.
+  arithmetic (`a[HOME=1]=x`, `${a[HOME=1]}`, `[[ -v a[HOME=1] ]]`,
+  `a=([HOME=1]=x)` also quoted after `declare -a`, `printf -v a[HOME=1]`,
+  `read a[HOME=1]`); a quoted compound value with a subscript and a quote,
+  backslash, `$` or backtick after the `(` (`declare -a a='([$x=1]=y)'`); a
+  quoted compound value with an expansion (`declare -a a="($x)"`); an array
+  declared from an expansion (`declare -a a=$(cat f)`, `local -A a="$x"`,
+  `readonly -a`, `export -a`, or a name made an array earlier on the line:
+  `a=(); declare a=$(cat f)`, `a[0]=1`, `read -a a`, `mapfile a`), whatever it
+  holds; and a nameref pointing at it (`declare -n r=HOME`), along with a
+  nameref with no target and `for` over a nameref. `command`'s own options do
+  not hide the command behind them (`command -p printf -v HOME 1`). Assigning
+  a `GIT_CONFIG_*` variable with `read` and the other commands after it in
+  that list, or in arithmetic, is refused too.
 - **Changing directory:** git after `cd` or `pushd`, unless the target is one
   literal, existing directory inside the checkout (a relative one only when
   nothing else moved the shell first); and git after `popd`, `env -C`,
