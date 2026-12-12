@@ -16,8 +16,10 @@ them. It does not repeat the path list, so there is one place to update.
    a `KSIGN_*` signing key or `SIGNING_SECRET`).
 5. Run the tier's required commands (the table in risk-tiers.md) and state
    the tier in the pull request description.
-6. Tier 1 and 2 changes need the owner's review. Tier 3 and 4 merge on green
-   checks. Nothing is merged by an agent.
+6. Tier 1 and 2 changes need CI plus the hive's reviewer. Tier 3 and 4 merge
+   on green checks. The owner reviews only the short list in risk-tiers.md
+   (new permissions, token scopes or secrets, rulesets, CODEOWNERS, signing
+   keys, licence files). Nothing is merged by an agent.
 
 ## Fork-specific rules of thumb
 

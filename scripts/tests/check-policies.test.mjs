@@ -485,7 +485,7 @@ test('risk tiers: tier name and review drift fail', () => {
     cfg.tiers[1].review = 'ci';
     const v = checkRiskTiers(cfg, doc, repoFiles).join('\n');
     assert.match(v, /tier 1 is named "critical"/);
-    assert.match(v, /tier 2 review is "owner"/);
+    assert.match(v, /tier 2 review is "hive"/);
 });
 
 test('classify: most dangerous matching tier wins; unknown is the default tier', () => {
