@@ -202,8 +202,15 @@ Git commands that could run a program, or read or write a file:
   refused: `wait -p` naming it; a value given to an integer variable
   (`declare -i n; n=HOME=5`), and filling an integer variable with `read` or a
   similar command whatever the value; a descriptor variable such as
-  `exec {HOME}>/dev/null`; element 0 (`PATH[0]=x`); and a nameref pointing at
-  it (`declare -n r=HOME`), along with a nameref with no target and `for` over
+  `exec {HOME}>/dev/null`; element 0 (`PATH[0]=x`); naming it in the
+  subscript of an array element, which is arithmetic (`a[HOME=1]=x`,
+  `${a[HOME=1]}`, `[[ -v a[HOME=1] ]]`, `a=([HOME=1]=x)`, `printf -v
+  a[HOME=1]`); a value that would assign it when bash later reads the
+  variable as arithmetic (`i=HOME=1; : $((i))`, also `++HOME` and the `op=`
+  forms); an array's value from an expansion, whatever it holds
+  (`declare -a a=$(cat f)`, `readonly -a`, `export -a`, or a name the line may
+  make an array: `a=(); declare a=$x`); and a nameref pointing at it
+  (`declare -n r=HOME`), along with a nameref with no target and `for` over
   a nameref. `command`'s own options do not hide the command behind them
   (`command -p printf -v HOME 1`). Assigning a `GIT_CONFIG_*` variable with
   `read` and the other commands after it in that list, or in arithmetic, is

@@ -597,6 +597,23 @@ function variableName(word) {
 
 const ARITHMETIC_NAME = /(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*/g;
 
+/**
+ * The refusal for a name inside the `[...]` that opens at `from` in `text`, or null.
+ * A subscript is arithmetic, so `a[HOME=1]` assigns HOME.
+ */
+function subscriptRefusal(text, from, what) {
+    for (const name of text.slice(from, closeDelimiter(text, from, '[', ']')).match(ARITHMETIC_NAME) ?? []) {
+        const r = checkAssigned(name, what);
+        if (r) return r;
+    }
+    return null;
+}
+
+// A name that an arithmetic expression would assign: `NAME=`, `NAME+=` and the
+// other `op=` forms (not `==`), `NAME[sub]=`, `NAME++`, `++NAME` and the `--` forms.
+const ARITHMETIC_TARGET =
+    /(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\]\s*)?(?:\+\+|--|(?:<<|>>|[-+*/%&^|])?=(?!=))|(?:\+\+|--)\s*([A-Za-z_][A-Za-z0-9_]*)/g;
+
 /** The variables `wait -p NAME` assigns, also spelled `-pNAME` or `-fnp NAME`. */
 function waitAssigns(args) {
     const names = [];
@@ -659,8 +676,9 @@ function substringOffset(text, i) {
 // counts too, which only refuses more. Single-quoted text and quoted heredoc
 // bodies are data, and inside double quotes only `$((` is arithmetic. A single
 // `(` opens a subshell, so `( echo PATH )` names nothing. The legacy
-// `$[ HOME = 1 ]` and the offset and length of a substring (`${x:HOME=1}`,
-// `${x:0:HOME=1}`) are arithmetic too, also inside double quotes.
+// `$[ HOME = 1 ]`, the offset and length of a substring (`${x:HOME=1}`,
+// `${x:0:HOME=1}`) and the subscript of an element (`${a[HOME=1]}`) are
+// arithmetic too, also inside double quotes.
 function arithmeticNames(input) {
     const names = [];
     walkExpanded(input, (text, i, inDouble) => {
@@ -670,6 +688,12 @@ function arithmeticNames(input) {
             return undefined;
         }
         if (text[i] === '$' && text[i + 1] === '{') {
+            // the subscript of `${a[HOME=1]}` is arithmetic too
+            EXPANDED_PARAMETER.lastIndex = i;
+            if (EXPANDED_PARAMETER.test(text) && text[EXPANDED_PARAMETER.lastIndex] === '[') {
+                const open = EXPANDED_PARAMETER.lastIndex + 1;
+                names.push(...(text.slice(open, closeDelimiter(text, open, '[', ']')).match(ARITHMETIC_NAME) ?? []));
+            }
             const offset = substringOffset(text, i);
             if (offset !== -1) {
                 names.push(...(text.slice(offset, closeDelimiter(text, i + 2, '{', '}')).match(ARITHMETIC_NAME) ?? []));
@@ -692,6 +716,8 @@ function arithmeticNames(input) {
 // Bash's own integer variables need no declare: `OPTIND=HOME=5` assigns HOME.
 const BUILTIN_INTEGERS = ['HISTCMD', 'OPTIND', 'RANDOM', 'SRANDOM'];
 const DECLARERS = new Set(['declare', 'typeset', 'local']);
+// builtins that also give a name an attribute and a value (`readonly -a a=...`, `export -a a=...`)
+const ATTRIBUTE_BUILTINS = new Set([...DECLARERS, 'readonly', 'export']);
 
 function integerNames(segments, outer = BUILTIN_INTEGERS) {
     const names = new Set(outer);
@@ -785,6 +811,44 @@ function blockIntegerInput(what) {
     );
 }
 
+function blockCompoundInput(what) {
+    return block(
+        `Blocked: \`${what}\` gives an array a compound value this hook cannot read, ` +
+            'and bash evaluates the subscript of each element as arithmetic, which can assign any variable ' +
+            '(where git reads its global config, for one). Fill the array with a literal list instead.'
+    );
+}
+
+/**
+ * True for the words before a value when they declare an array: `declare -a`, `local -A`,
+ * `typeset -a`, `readonly -a` and `export -a`, also in a cluster such as `-ar`.
+ */
+function arrayDeclaration(before) {
+    const at = before.findIndex((w) => ATTRIBUTE_BUILTINS.has(w));
+    return at !== -1 && leadingOptions(before.slice(at + 1)).some((w) => /^-[A-Za-z]*[aA]/.test(w));
+}
+
+/**
+ * Whether the line may make `name` an array before a later `declare name=$x`
+ * reads `$x` as a compound list. Every spelling that could is counted, which
+ * only refuses more: `name` followed by `[` or `=(` (`a[0]=1`,
+ * `a=()`, `printf -va[0]`, `read a[0]`), any word holding it after `read`,
+ * `mapfile` or `readarray` (`read -aarr`), and a name in a `-a`/`-A` declaration.
+ */
+function mayBeArray(name, command, segments) {
+    // `name` is a plain identifier here, so it needs no escaping; it may follow an option (`-va[0]`)
+    if (new RegExp(`(?:(?<![A-Za-z0-9_])|(?<=-[A-Za-z]*))${name}(?:\\[|\\+?=\\()`).test(command)) return true;
+    for (const words of segments) {
+        const at = words.findIndex((w) => ['read', 'mapfile', 'readarray'].includes(basename(w)));
+        if (at !== -1 && words.slice(at + 1).some((w) => w.includes(name))) return true;
+        const declarer = words.findIndex((w) => ATTRIBUTE_BUILTINS.has(w));
+        if (declarer !== -1 && arrayDeclaration(words)) {
+            if (words.slice(declarer + 1).some((w) => variableName(w.split('=', 1)[0]) === name)) return true;
+        }
+    }
+    return false;
+}
+
 // Inside `[[ ]]` both sides of -eq, -ne, -lt, -le, -gt and -ge are arithmetic,
 // so `[[ x=HOME=1 -eq 1 ]]` assigns HOME. The reader ends a segment at `&&`,
 // `||` and parens, so the words next to the operator are read on any line that
@@ -799,7 +863,9 @@ const DESCRIPTOR_VARIABLE = /^\{([A-Za-z_][A-Za-z0-9_]*)(?:\[([\s\S]*)\])?\}$/;
 
 /**
  * The refusal for an integer variable's value, an integer test, an array
- * element 0 or a descriptor variable that git would see, or null.
+ * element 0, a subscript, a value that holds an assigning expression, an
+ * array filled from an expansion or a descriptor variable that git would see,
+ * or null.
  */
 function assignedArithmeticRefusal(command, segments, integers) {
     const unread = [...integers].find((name) => /[$`]/.test(name));
@@ -831,6 +897,42 @@ function assignedArithmeticRefusal(command, segments, integers) {
             if (element && /\]\+?=/.test(word)) {
                 const r = checkAssigned(element[1], word);
                 if (r) return r;
+            }
+            // The subscript of `a[HOME=1]=x`, `read a[HOME=1]` or `[[ -v a[HOME=1] ]]` is
+            // arithmetic, so it assigns HOME. A subscript with spaces spans several words.
+            if (element) {
+                const text = word.includes(']') ? word : words.slice(k).join(' ');
+                const r = subscriptRefusal(text, element[0].length, word);
+                if (r) return r;
+            }
+            // The `[sub]=value` elements of `a=([HOME=1]=x)`, `a+=(...)` and `declare -a a=(...)`:
+            // the reader ends the segment at the `(`, so each element is a word of its own.
+            if (/^\[[^[]/.test(word) || word === '[') {
+                const text = words.slice(k).join(' ');
+                const close = closeDelimiter(text, 1, '[', ']');
+                if (/^\+?=/.test(text.slice(close + 1))) {
+                    const r = subscriptRefusal(text, 1, word);
+                    if (r) return r;
+                }
+            }
+            if (eq > 0) {
+                const value = word.slice(eq + 1);
+                // A value bash may later read as arithmetic: `i=HOME=1; : $((i))`, `${a[i]}` and
+                // `a[i]=y` all assign HOME, and so does a quoted compound list such as
+                // `declare -a a='([HOME=1]=x)'`. A value that would assign a watched name is refused.
+                for (const m of value.matchAll(ARITHMETIC_TARGET)) {
+                    const r = checkAssigned(m[1] ?? m[2], word);
+                    if (r) return r;
+                }
+                // `declare -a a=$(cat f)`: the value of an array's declaration is read as a
+                // compound list, and one from an expansion may hold `[HOME=1]=x`. The same holds
+                // for `readonly -a`, `export -a` and redeclaring a name the line may make an array.
+                const before = words.slice(0, k);
+                if (/[$`]/.test(value) && before.some((w) => ATTRIBUTE_BUILTINS.has(w))) {
+                    if (arrayDeclaration(before) || mayBeArray(assigned[1], command, segments)) {
+                        return blockCompoundInput(word);
+                    }
+                }
             }
             if (tests && NUMBER_TEST.test(word)) {
                 for (const side of [words[k - 1], words[k + 1]]) {
@@ -2249,6 +2351,13 @@ function checkSegment(words, state) {
     for (const name of assignedNames(cmd, args)) {
         const r = checkAssigned(name, `${cmd} ${name}`);
         if (r) return r;
+        // `printf -va[HOME=1] x` and `wait -p a[HOME=1]` assign through a subscript too
+        const open = name.indexOf('[');
+        if (open !== -1) {
+            const text = name.includes(']') ? name : args.slice(args.indexOf(name)).join(' ');
+            const s = subscriptRefusal(text, open + 1, `${cmd} ${name}`);
+            if (s) return s;
+        }
     }
     // `unset GIT_CONFIG_COUNT` removes the settings env for every later command,
     // and so do `unset ${!GIT_CONFIG@}` and `v=GIT_CONFIG_COUNT; unset $v`.
@@ -2462,8 +2571,9 @@ export function checkCommand(command, state = {}) {
         const r = checkAssigned(name, `(( ${name} ))`);
         if (r) return r;
     }
-    // T6, T7: integer variables, `[[ ]]` number tests, array element 0 and
-    // descriptor variables. The names are kept on the state too, so a
+    // T6, T7: integer variables, `[[ ]]` number tests, array element 0,
+    // subscripts, values that hold an assigning expression, arrays filled from
+    // an expansion and descriptor variables. The names are kept on the state too, so a
     // substitution sees them: `declare -i n; x="$(read n; git log -1)"`.
     state.integers = integerNames(segments, state.integers);
     state.namerefs = namerefNames(segments, state.namerefs);
