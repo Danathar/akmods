@@ -203,7 +203,7 @@ Git commands that could run a program, or read or write a file:
   (`declare -i n; n=HOME=5`), and filling an integer variable with `read` or a
   similar command whatever the value; a descriptor variable such as
   `exec {HOME}>/dev/null`; element 0 (`PATH[0]=x`); the subscript of an array element, which is
-  arithmetic (`a[HOME=1]=x`, `${a[HOME=1]}`, `[[ -v a[HOME=1] ]]`, `a=([HOME=1]=x)` also quoted after `declare -a`, `printf -v a[HOME=1]`, `read a[HOME=1]`); and a nameref pointing at
+  arithmetic (`a[HOME=1]=x`, `${a[HOME=1]}`, `[[ -v a[HOME=1] ]]`, `a=([HOME=1]=x)` also quoted after `declare -a`, `printf -v a[HOME=1]`, `read a[HOME=1]`); a quoted compound value with a subscript and a quote, backslash, `$` or backtick after the `(` (`a=('[$x=1]=y')`); an array declared from an expansion (`declare -a a=$(cat f)`, `local -A a="$x"`), whatever it holds; and a nameref pointing at
   it (`declare -n r=HOME`), along with a nameref with no target and `for` over
   a nameref. `command`'s own options do not hide the command behind them
   (`command -p printf -v HOME 1`). Assigning a `GIT_CONFIG_*` variable with

@@ -810,9 +810,12 @@ function blockCompoundInput(what) {
     );
 }
 
-// True for the words before a value when they declare an array: `declare -a`, `local -A`, `typeset -a`.
+/**
+ * True for the words before a value when they declare an array: `declare -a`, `local -A`, `typeset -a`.
+ */
 function arrayDeclaration(before) {
-    return before.some((w) => /^(declare|local|typeset)$/.test(w)) && before.some((w) => /^-[A-Za-z]*[aA]/.test(w));
+    const at = before.findIndex((w) => DECLARERS.has(w));
+    return at !== -1 && before.slice(at + 1).some((w) => /^-[A-Za-z]*[aA]/.test(w));
 }
 
 // Inside `[[ ]]` both sides of -eq, -ne, -lt, -le, -gt and -ge are arithmetic,
