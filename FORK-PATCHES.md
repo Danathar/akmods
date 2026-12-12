@@ -50,7 +50,7 @@ stated condition under which it should be deleted).
 ### P3 — Fork README
 
 - **Files:** `README.md`
-- **What:** six changes against upstream's README:
+- **What:** seven changes against upstream's README:
   1. `# ublue-os akmods` → `# akmods (Danathar fork)`, and the per-flavor build badges dropped (they
      pointed at upstream's workflow runs, which say nothing about this fork).
   2. A "Why This Fork Exists" section — what this fork feeds and which patches are load-bearing.
@@ -60,6 +60,10 @@ stated condition under which it should be deleted).
      Scorecard badge, Ask DeepWiki, Hive, ACMM L6, AI assisted, licence).
   6. "Maintained with Hive (ACMM L6)" and "About this project" sections between "Supply-chain
      scorecard" and "How it's organized", so all fork-only text stays in one block above upstream's.
+  7. Upstream's one-line description under the title ("OCI images providing a set of cached kernel RPMs
+     and extra kernel modules to Universal Blue images...") is replaced by a fork-specific one-liner: a
+     personal fork of `ublue-os/akmods` that feeds `zfs-aurora-complex` and publishes no images. Keep the
+     fork's line on upstream sync.
 - **Deliberately *not* changed:** the `COPY --from=ghcr.io/ublue-os/...` and
   `cosign verify ... ghcr.io/ublue-os/akmods:...` examples still point at **upstream's** registry. They
   were briefly rewritten to `ghcr.io/danathar/...`, which was wrong: nothing publishes `akmods` or
