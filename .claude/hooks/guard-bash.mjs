@@ -710,6 +710,8 @@ function arithmeticNames(input) {
 // Bash's own integer variables need no declare: `OPTIND=HOME=5` assigns HOME.
 const BUILTIN_INTEGERS = ['HISTCMD', 'OPTIND', 'RANDOM', 'SRANDOM'];
 const DECLARERS = new Set(['declare', 'typeset', 'local']);
+// builtins that also give a name an attribute and a value (`readonly -a a=...`, `export -a a=...`)
+const ATTRIBUTE_BUILTINS = new Set([...DECLARERS, 'readonly', 'export']);
 
 function integerNames(segments, outer = BUILTIN_INTEGERS) {
     const names = new Set(outer);
@@ -814,8 +816,27 @@ function blockCompoundInput(what) {
  * True for the words before a value when they declare an array: `declare -a`, `local -A`, `typeset -a`.
  */
 function arrayDeclaration(before) {
-    const at = before.findIndex((w) => DECLARERS.has(w));
+    const at = before.findIndex((w) => ATTRIBUTE_BUILTINS.has(w));
     return at !== -1 && before.slice(at + 1).some((w) => /^-[A-Za-z]*[aA]/.test(w));
+}
+
+/**
+ * Names the line makes an array: `a=(...)`, `a+=(...)` and `declare -a a`. A later
+ * `declare a=$(cat f)` on one of them reads its value as a compound list.
+ */
+function arrayNames(command, segments) {
+    const names = new Set();
+    for (const m of command.matchAll(/(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\+?=\(/g)) names.add(m[1]);
+    for (const words of segments) {
+        const at = words.findIndex((w) => ATTRIBUTE_BUILTINS.has(w));
+        if (at === -1 || !arrayDeclaration(words)) continue;
+        for (const a of words.slice(at + 1)) {
+            if (a.startsWith('-') || a.startsWith('+')) continue;
+            const eq = a.indexOf('=');
+            names.add(variableName(eq === -1 ? a : a.slice(0, eq)));
+        }
+    }
+    return names;
 }
 
 // Inside `[[ ]]` both sides of -eq, -ne, -lt, -le, -gt and -ge are arithmetic,
@@ -840,6 +861,7 @@ function assignedArithmeticRefusal(command, segments, integers) {
     const defaulted = defaultedInteger(command, integers);
     if (defaulted !== undefined) return blockIntegerInput(`\${${defaulted}:=...}`);
     const tests = command.includes('[[');
+    const arrays = arrayNames(command, segments);
     for (const words of segments) {
         const filled = filledInteger(words, integers);
         if (filled !== undefined) return blockIntegerInput(words.join(' '));
@@ -881,7 +903,8 @@ function assignedArithmeticRefusal(command, segments, integers) {
             // after the `(` here was quoted.
             const compound = /^[A-Za-z_][A-Za-z0-9_]*\+?=['"]?\(/.exec(word);
             if (compound) {
-                if (word.includes('[') && /["'\\$`]/.test(word.slice(compound[0].length))) {
+                const rest = word.slice(compound[0].length);
+                if (/[$`]/.test(rest) || (word.includes('[') && /["'\\]/.test(rest))) {
                     return blockCompoundInput(word);
                 }
                 for (let at = word.indexOf('['); at !== -1; at = word.indexOf('[', at + 1)) {
@@ -890,8 +913,14 @@ function assignedArithmeticRefusal(command, segments, integers) {
                 }
             }
             // `declare -a a=$(cat f)`: a compound value from an expansion may hold `[HOME=1]=x`.
-            if (/^[A-Za-z_][A-Za-z0-9_]*\+?=['"]?[$`]/.test(word) && arrayDeclaration(words.slice(0, k))) {
-                return blockCompoundInput(word);
+            // The same holds for `readonly -a`, `export -a` and a name made an array earlier on the line.
+            const expanded = /^([A-Za-z_][A-Za-z0-9_]*)\+?=['"]?[$`]/.exec(word);
+            if (expanded) {
+                const before = words.slice(0, k);
+                const declaring = before.some((w) => ATTRIBUTE_BUILTINS.has(w));
+                if (arrayDeclaration(before) || (declaring && arrays.has(expanded[1]))) {
+                    return blockCompoundInput(word);
+                }
             }
             // The `[sub]=value` elements of `a=([HOME=1]=x)`, `a+=(...)` and `declare -a a=(...)`:
             // the reader ends the segment at the `(`, so each element is a word of its own.
