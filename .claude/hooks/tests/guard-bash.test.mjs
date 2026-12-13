@@ -334,6 +334,8 @@ const allowed = [
     'setarch x86_64 ls g?t',
     '[ -f x ]',
     '[[ -f x ]]',
+    // a number test that names no watched variable sets nothing git reads
+    '[[ n -eq 1 ]] && git log -1',
     'cat {a,b}.txt',
     "sh -c 'cp {a,b}.py /tmp'",
     "find . -name '*' -print",
@@ -1463,6 +1465,11 @@ const blocked = [
     ['x=abc; y="${x:HOME=1}"; git log -p', 'where git reads its global config'],
     ['x=abc; echo ${x:0:HOME=1}; git log -p', 'where git reads its global config'],
     ['[[ x=HOME=1 -eq 1 ]]; git log -p', 'where git reads its global config'],
+    // both operands of a [[ ]] number test are arithmetic, so `[[ PATH=1 -eq 1 ]]` sets PATH
+    ['[[ PATH=1 -eq 1 ]]; git log -1', 'where git reads its global config'],
+    ['[[ 1 -lt HOME=/tmp ]]; git log -p', 'where git reads its global config'],
+    ['[[ XDG_CONFIG_HOME -ne 0 ]] && git log -p', 'where git reads its global config'],
+    ['[[ GIT_CONFIG_COUNT=0 -ge 0 ]]; git log -p', 'overwrites the GIT_CONFIG_'],
     ['declare -i n=HOME=1; git log -p', 'where git reads its global config'],
     ['declare -i n; n=HOME=5; git log -p', 'where git reads its global config'],
     ['declare -i n; read n; git log -p', 'integer variable'],
