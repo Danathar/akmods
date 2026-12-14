@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1536,14 +1536,95 @@ const blocked = [
     ['ln -s /tmp tests/x; y="$(cd tests && git log -1)"', 'ln, mv or cp'],
 ];
 
-for (const command of allowed) {
+// S1: the pre-approved programs that print lines of the files they read must
+// not be pointed at a file that holds secrets.
+const SECRET = 'file that can hold secrets';
+const secretAllowed = [
+    'jq . build/cache.json',
+    'jq -r .key package.json',
+    'jq .data.key config.json',
+    'jq .items[].pem config.json',
+    "yq '.spec.template.key' images.yaml",
+    'shellcheck build_files/*/*.sh fetch-kernel.sh',
+    'shellcheck - < fetch-kernel.sh',
+    'actionlint .github/workflows/*.yml',
+    'bash -n fetch-kernel.sh',
+    // a public key is public, and .envrc is not .env
+    'shellcheck cosign.pub',
+    'jq . ~/.ssh/id_rsa.pub',
+    'bash -n .envrc',
+    // under -c the next word is $0, not a file the shell reads
+    "bash -c 'echo hi' .env",
+    'bash -o posix -c true .env',
+    'bash --rcfile /dev/null -c true .env',
+    'git diff --stat HEAD -- build_files/common',
+    'git log --oneline -5 -- fetch-kernel.sh',
+    'git diff -- *.md',
+];
+const secretBlocked = [
+    ...[
+        '.env', 'sub/.env.local', '.netrc', 'tls/server.pem', 'certs/test/KSIGN_TEST_A.key', 'x.priv', 'x.p12', '~/.ssh/id_ed25519',
+        '~/.ssh/id_rsa', '~/.ssh/config', '~/.config/gh/hosts.yml', '~/.docker/config.json', '~/.config/containers/auth.json',
+        '$HOME/.config/containers/auth.json', '.e*', '*.key', '~/.ssh/id_*', '{README.md,.env}',
+    ].flatMap((name) => [
+        [`jq -R . ${name}`, SECRET],
+        [`jq -Rr . < ${name}`, SECRET],
+        [`yq . ${name}`, SECRET],
+        [`shellcheck ${name}`, SECRET],
+        [`shellcheck -s bash --exclude=SC2034 ${name}`, SECRET],
+        [`actionlint ${name}`, SECRET],
+    ]),
+    // bats refuses a wildcard or brace word of its own accord (it sources each file it is given)
+    ...['.env', 'sub/.env.local', '.netrc', 'tls/server.pem', 'x.priv', '~/.ssh/id_ed25519', '~/.config/gh/hosts.yml'].flatMap((name) => [
+        [`npx --yes bats@1.11.1 ${name}`, SECRET],
+        [`npx --yes bats@1.11.1 tests/unit ${name}`, SECRET],
+    ]),
+    ...['.env', '~/.ssh/id_rsa', 'cosign.key', '~/.config/gh/hosts.yml'].flatMap((name) => [
+        [`bash -n ${name}`, SECRET],
+        [`sh -n ${name}`, SECRET],
+        [`bash ${name}`, SECRET],
+        [`bash -n < ${name}`, SECRET],
+        [`bash -s x < ${name}`, SECRET],
+    ]),
+    // git refuses a word that starts with ~ on its own
+    ...['.env', 'cosign.key', 'sub/.ssh/id_rsa', '.config/gh/hosts.yml'].flatMap((name) => [
+        [`git diff /dev/null ${name}`, SECRET],
+        [`git diff -- /dev/null ${name}`, SECRET],
+    ]),
+    ['jq .env package.json', SECRET],
+    ['jq --rawfile s .env .', SECRET],
+    ['jq --slurpfile s .env .', SECRET],
+    ['jq -f .netrc .', SECRET],
+    ['shellcheck --rcfile=.env fetch-kernel.sh', SECRET],
+    ['bash --rcfile .env -i', SECRET],
+    ['bash -n .env -c x', SECRET],
+    ['bash -n -- .env -c x', SECRET],
+    ['git diff {/dev/null,./.env}', SECRET],
+    ['git diff --stat HEAD -- .env.local', SECRET],
+    ['git log --stdin <.env', SECRET],
+    ['git log --stdin < ~/.ssh/id_rsa', SECRET],
+    // behind a wrapper, a later line or separator, a command substitution or a command string
+    ['timeout 5 shellcheck .env', SECRET],
+    ['timeout 5 git diff /dev/null ./.env', SECRET],
+    ['git status\ngit diff /dev/null ./.env', SECRET],
+    ['git status && git diff /dev/null ./.env', SECRET],
+    ['git diff $(printf /dev/null) .env', SECRET],
+    ['git diff `printf /dev/null` .env', SECRET],
+    ["bash -c 'jq . .env'", SECRET],
+    ["script -qc 'git diff /dev/null ./.env' /dev/null", SECRET],
+    ['touch git; g?t diff /dev/null ./.env', SECRET],
+    ['git log -1 <<EOF\nx $(jq . .env)\nEOF', SECRET],
+    [`jq . x{${'{a,b}'.repeat(12)}`, 'more brace forms'],
+];
+
+for (const command of [...allowed, ...secretAllowed]) {
     test(`allows: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 0, `expected allow, got ${r.status}: ${r.stderr}`);
     });
 }
 
-for (const [command, fragment] of blocked) {
+for (const [command, fragment] of [...blocked, ...secretBlocked]) {
     test(`blocks: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 2, `expected block, got ${r.status}`);
@@ -1805,4 +1886,38 @@ test('an internal error fails closed (exit 2), not open', () => {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { input, encoding: 'utf8' });
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /internal error \(boom\); blocking \(fail closed\)/);
+});
+
+// Every `Bash(PREFIX:*)` rule in .claude/settings.json runs with no prompt. One
+// that prints the files it is given must be refused on each secret file shape,
+// so a newly pre-approved program cannot reopen the gap. A prefix that prints
+// only names, or only what git already holds, is listed with why.
+const PRINTS_NO_FILE_CONTENT = new Map([
+    ['git status', 'prints file names and states only'],
+    ['git log', 'prints only what is committed, and its --stdin file is refused'],
+    ['git show', 'prints only what is committed or staged'],
+    ['git fetch', 'prints ref names and transfer progress'],
+    ['just --list', 'prints recipe names'],
+    ['just --evaluate', 'prints variable values from the Justfile'],
+    ['just --dry-run', 'prints the recipe lines it would run'],
+    ['just --show', 'prints a recipe from the Justfile'],
+    ['just --summary', 'prints recipe names'],
+]);
+
+test('every pre-approved Bash prefix is refused on a secret file, or listed as printing no file content', () => {
+    const settings = JSON.parse(readFileSync(join(ROOT, '.claude/settings.json'), 'utf8'));
+    const prefixes = settings.permissions.allow.map((rule) => /^Bash\((.+):\*\)$/.exec(rule)?.[1]).filter(Boolean);
+    for (const name of ['jq', 'yq', 'shellcheck', 'actionlint', 'bash -n', 'git diff']) {
+        assert.ok(prefixes.includes(name), `${name} is no longer pre-approved with any arguments; update this test (${prefixes})`);
+    }
+    for (const prefix of PRINTS_NO_FILE_CONTENT.keys()) {
+        assert.ok(prefixes.includes(prefix), `${prefix} is listed but no longer pre-approved; drop it from the list`);
+    }
+    for (const prefix of prefixes) {
+        if (PRINTS_NO_FILE_CONTENT.has(prefix)) continue;
+        for (const file of ['.env', '.env.local', '.netrc', 'tls/server.pem', 'server.key', '~/.ssh/id_ed25519', '~/.config/gh/hosts.yml']) {
+            const r = run(`${prefix} ${file}`);
+            assert.equal(r.status, 2, `\`${prefix} ${file}\` is pre-approved and was not refused: ${r.stderr}`);
+        }
+    }
 });

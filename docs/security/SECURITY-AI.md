@@ -162,6 +162,20 @@ Writes and host safety:
   `skopeo` other than `inspect` and `list-tags`.
 - **Pre-approved tools:** options that make `node --test`, `actionlint`, `yq`,
   `bats` or `bash -n` run other code or write files.
+- **Secret files:** `jq`, `yq`, `shellcheck`, `actionlint` and `bats`, a shell
+  run without `-c` (the pre-approved `bash -n`), and `git diff`, with an
+  operand, an `--option=VALUE` value or a `<` stdin file that names a file that
+  can hold secrets: `.env` and `.env.*`, `.netrc`, `*.key`, `*.pem`, `*.priv`,
+  `*.p12`, `*.pfx`, `*.jks`, SSH private keys and anything under `.ssh/` but
+  a public key, `gh/hosts.yml`, `.docker/config.json` and
+  `containers/auth.json`. These programs quote or print lines of the files they
+  read (`bash -n` prints the line it cannot parse), so pointed at such a file
+  they would show a token or key with no prompt. Brace forms are read, and a
+  wildcard that can match such a name (`.e*`, `*.key`) counts. Any git command
+  is also refused with such a file as its stdin redirection
+  (`git log --stdin <.env`). A test reads `.claude/settings.json` and refuses
+  every pre-approved `Bash(PREFIX:*)` rule on each kind of secret file, unless
+  the rule is listed there as printing no file content.
 - **Signing material:** recognised writes (a redirection, `tee`, `cp`,
   `curl -o`, `tar -x` and the like) to a private-key file or under `certs/`
   (`*.test` files excepted), and any other command naming a path under `certs/`
@@ -263,13 +277,12 @@ How it finds the commands to check:
 Do not rely on the guard for these. Putting one behind a program such as
 `timeout` or `script -qc` does not get it refused.
 
-- `git diff` on two plain files without `--no-index`, such as
-  `git diff /dev/null ./.env` or `git diff -- /dev/null .env`, including when a
-  wildcard or extglob spells `git`.
-- Redirections, which are checked only for signing material:
-  `git diff HEAD >.env`, `>.env git diff HEAD`, `git log --stdin <.env`.
-- Expansion in arguments: braces (`git log -p --outpu{t,t}=.env -1`) and the
-  output of a substitution (`git diff $(printf /dev/null) .env`).
+- Writes that put git's output into a file, which the secret-file rule does not read:
+  `git diff HEAD >.env`, `>.env git diff HEAD`, and
+  `git log -p --outpu{t,t}=.env -1` (a brace group that builds the option).
+- Secret files named by a variable or by the output of a substitution rather
+  than spelled out (`jq . "$F"`), and a pre-approved program that prints a
+  file other than through its file operands.
 - Commands it does not check, which `.claude/settings.json` does not
   pre-approve either: `git blame --contents .env README.md`,
   `git branch -D topic`, `skopeo inspect --registries-conf ./.env` and a
