@@ -1563,7 +1563,7 @@ const secretAllowed = [
 ];
 const secretBlocked = [
     ...[
-        '.env', 'sub/.env.local', '.netrc', 'tls/server.pem', 'certs/test/KSIGN_TEST_A.key', 'x.priv', 'x.p12', '~/.ssh/id_ed25519',
+        '.env', 'sub/.env.local', '.netrc', 'tls/server.pem', 'keys/cosign.key', 'x.priv', 'x.p12', '~/.ssh/id_ed25519',
         '~/.ssh/id_rsa', '~/.ssh/config', '~/.config/gh/hosts.yml', '~/.docker/config.json', '~/.config/containers/auth.json',
         '$HOME/.config/containers/auth.json', '.e*', '*.key', '~/.ssh/id_*', '{README.md,.env}',
     ].flatMap((name) => [
@@ -1590,6 +1590,14 @@ const secretBlocked = [
     ...['.env', 'cosign.key', 'sub/.ssh/id_rsa', '.config/gh/hosts.yml'].flatMap((name) => [
         [`git diff /dev/null ${name}`, SECRET],
         [`git diff -- /dev/null ${name}`, SECRET],
+    ]),
+    ...[
+        '~/.config/gh//hosts.yml', '~/.config/gh/./hosts.yml', '~/.config/gh/host?.yml', '~/.config/gh/h*', '~/.docker/conf*.json',
+        '~/.config/containers/auth.*', '~/.ssh//github_key', '~/.config/g*/hosts.yml', '~/.d*/config.json', '~/.ssh/*',
+    ].flatMap((name) => [
+        [`jq -R . ${name}`, SECRET],
+        [`yq . ${name}`, SECRET],
+        [`shellcheck ${name}`, SECRET],
     ]),
     ['jq .env package.json', SECRET],
     ['jq --rawfile s .env .', SECRET],

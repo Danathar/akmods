@@ -2075,16 +2075,32 @@ const SECRET_DOTFILE = /^\.(?:env(?:\..*)?|netrc)$/i;
 const SECRET_PATH = /(?:^|\/)(?:gh\/hosts\.yml|\.docker\/config\.json|containers\/auth\.json)$/;
 const SSH_PATH = /(?:^|\/)\.ssh\/[^/]+$/;
 // File names a wildcard is matched against (`jq . *.key`, `shellcheck .e*`).
+// Folder-and-file samples a wildcard anywhere in the last segments is matched against, segment by segment.
+const SECRET_PATH_SAMPLES = ['gh/hosts.yml', '.docker/config.json', 'containers/auth.json', '.ssh/id_rsa', '.ssh/config', '.ssh/known_hosts', '.ssh/authorized_keys'];
 const SECRET_SAMPLES = ['.env', '.env.local', '.netrc', 'id_rsa', 'id_ed25519', 'server.pem', 'cosign.key', 'x.priv', 'x.p12'];
 
 /** Whether `word`, one brace form of an argument, names (or as a wildcard may name) a file that holds secrets. */
 function namesSecretFile(word, filter = false) {
-    const path = word.replace(/\/+$/, '');
+    // Collapse `//` and drop `/./` so `gh//hosts.yml` and `gh/./hosts.yml` read as `gh/hosts.yml`.
+    let path = word.replace(/\/{2,}/g, '/');
+    while (/\/\.\//.test(path)) path = path.replace(/\/\.\//g, '/');
+    path = path.replace(/\/\.$/, '').replace(/\/+$/, '');
     const name = basename(path);
     if (SECRET_PATH.test(path)) return true;
     if (SSH_PATH.test(path) && !name.endsWith('.pub')) return true;
     const filterWord = filter && name.startsWith('.') && !path.includes('/') && !SECRET_DOTFILE.test(name);
     if (!filterWord && SECRET_NAME.test(name) && !name.toLowerCase().endsWith('.pub')) return true;
+    if (/[*?[]/.test(path)) {
+        const segs = path.split('/');
+        const pathHit = SECRET_PATH_SAMPLES.some((sample) => {
+            const parts = sample.split('/');
+            if (segs.length < parts.length) return false;
+            const tail = segs.slice(segs.length - parts.length);
+            if (parts[0] === '.ssh' && tail[1].toLowerCase().endsWith('.pub')) return false;
+            return parts.every((part, i) => (!part.startsWith('.') || tail[i].startsWith('.')) && globMatches(tail[i], part));
+        });
+        if (pathHit) return true;
+    }
     if (/[*?[]/.test(name)) {
         // Bash does not let a leading wildcard match a leading dot.
         return SECRET_SAMPLES.some((s) => (!s.startsWith('.') || name.startsWith('.')) && globMatches(name, s));
