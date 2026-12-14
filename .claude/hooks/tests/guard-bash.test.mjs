@@ -1806,3 +1806,134 @@ test('an internal error fails closed (exit 2), not open', () => {
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /internal error \(boom\); blocking \(fail closed\)/);
 });
+
+// --- S1: pre-approved commands that print what they read may not name a secret file (#416) ---
+const secretReadAllowed = [
+    'jq . images.yaml',
+    "jq '.a == $x' --arg x 1 x.json",
+    "jq '.[] | .name' package.json",
+    "jq -r '.images[] | select(.name == \"x\")' x.json",
+    'jq . tests/fixtures/*.json',
+    "yq '.images[]' images.yaml",
+    "yq '.jobs' .github/workflows/*.yml",
+    'yq . some/config.json',
+    'shellcheck build_files/*.sh',
+    'shellcheck tests/lint-shellcheck.sh',
+    'shellcheck --rcfile=.shellcheckrc tests/lint-shellcheck.sh',
+    'actionlint .github/workflows/ci.yml',
+    'bash -n fetch-kernel.sh',
+    "bash -c 'echo hi' .env",
+    'npx --yes bats@1.11.1 tests/unit',
+    'git diff HEAD -- README.md',
+    "git diff HEAD -- README.md ':!.env'",
+    "git diff HEAD -- . ':(exclude).env'",
+    'git diff -S .env HEAD~1',
+    'git diff main...HEAD --stat',
+    'git log -S .env',
+    'git log -- .env',
+    'git status .env',
+];
+const secretReadBlocked = [
+    'jq -R . .env',
+    'jq -R . < .env',
+    'jq -Rr . ~/.config/gh/hosts.yml',
+    'jq . /home/u/.config/gh/hosts.yaml',
+    'jq . ~/.docker/config.json',
+    'jq . ~/.config/containers/auth.json',
+    'jq . /run/user/1000/containers/auth.json',
+    'jq . .env.production',
+    'jq . .e*',
+    'jq . "$F"',
+    'jq . $(ls -a)',
+    'jq . ~/.config/g?/hosts.yml',
+    'jq . {README.md,.env}',
+    'jq --rawfile x .netrc -n .',
+    'yq . ~/.config/gh/hosts.yml',
+    'yq . server.pem',
+    'yq . .env < /dev/null',
+    'shellcheck .env',
+    'shellcheck -s bash ~/.ssh/id_ed25519',
+    'shellcheck .netrc',
+    'shellcheck - < .env',
+    'shellcheck --rcfile=.env tests/lint-shellcheck.sh',
+    'shellcheck tests/*',
+    'actionlint ~/.config/gh/hosts.yml',
+    'actionlint -config-file=.env',
+    'npx --yes bats@1.11.1 tests/unit .env',
+    'npx --yes bats@1.11.1 tests/unit < .env',
+    'bash -n .env',
+    'bash -n ~/.ssh/id_rsa',
+    'sh -n /home/u/.ssh/id_ecdsa',
+    'bash -n .env -c x',
+    'bash -n < .env',
+    'bash -n < $F',
+    'bash -n -o posix keys/server.key',
+    "jq '.a' `ls -a`",
+    'git diff /dev/null ./.env',
+    'git diff -- /dev/null .env',
+    'git diff {/dev/null,./.env}',
+    'git diff /dev/null cosign.key',
+    'git diff --stat /dev/null certs/test/KSIGN_TEST_A.key',
+    'git diff HEAD:.env HEAD~1:.env',
+    'git diff -- ":(top).env"',
+    'git -C . diff /dev/null .netrc',
+    'git diff --no-color /dev/null .e*',
+    'git log --stdin <.env',
+    'git show --stdin < .netrc',
+    'timeout 5 git diff /dev/null ./.env',
+    'git status && git diff /dev/null ./.env',
+    'timeout 5 jq . .env',
+];
+for (const command of secretReadAllowed) {
+    test(`S1 allows: ${command}`, () => {
+        const r = run(command);
+        assert.equal(r.status, 0, `expected allow, got ${r.status}: ${r.stderr}`);
+    });
+}
+for (const command of secretReadBlocked) {
+    test(`S1 blocks: ${command}`, () => {
+        const r = run(command);
+        assert.equal(r.status, 2, `expected block, got ${r.status}`);
+        assert.match(r.stderr, /can hold secrets/);
+    });
+}
+
+// Every pre-approved `Bash(PREFIX:*)` rule in .claude/settings.json is refused
+// on each shape of secret file, so a rule added later cannot print one with
+// no prompt. A prefix is exempt only when it cannot print a file it is given.
+const SECRET_SAMPLES = [
+    '.env', '.env.local', '.netrc', 'cosign.key', 'server.pem', 'certs/private_key.priv', 'x.p12',
+    '~/.ssh/id_ed25519', '/home/u/.ssh/id_rsa', '~/.config/gh/hosts.yml', '~/.docker/config.json',
+    '~/.config/containers/auth.json',
+];
+const SECRET_READ_EXEMPT = {
+    'git status': 'prints file names only',
+    'git log': 'operands are revisions and paths into history; prints only what git already holds',
+    'git show': 'operands are revisions and paths into history; prints only what git already holds',
+    'git fetch': 'operands are remotes and refspecs; reads no file it is given',
+    'just --list': 'reads only this checkout\'s Justfile (choosing another is refused, H1); an operand names a recipe',
+    'just --evaluate': 'reads only this checkout\'s Justfile (choosing another is refused, H1); an operand names a variable',
+    'just --dry-run': 'reads only this checkout\'s Justfile (choosing another is refused, H1); an operand names a recipe',
+    'just --show': 'reads only this checkout\'s Justfile (choosing another is refused, H1); an operand names a recipe',
+    'just --summary': 'reads only this checkout\'s Justfile (choosing another is refused, H1)',
+};
+const settingsJson = JSON.parse(
+    (await import('node:fs')).readFileSync(join(ROOT, '.claude/settings.json'), 'utf8')
+);
+const preApprovedPrefixes = (settingsJson.permissions?.allow ?? [])
+    .filter((rule) => rule.startsWith('Bash(') && rule.endsWith(':*)'))
+    .map((rule) => rule.slice('Bash('.length, -':*)'.length));
+
+test('S1: every exempt prefix is still pre-approved, so the exemption list cannot go stale', () => {
+    for (const prefix of Object.keys(SECRET_READ_EXEMPT)) {
+        assert.ok(preApprovedPrefixes.includes(prefix), `${prefix} is exempt but no longer pre-approved`);
+    }
+});
+for (const prefix of preApprovedPrefixes.filter((p) => !Object.hasOwn(SECRET_READ_EXEMPT, p))) {
+    test(`S1: pre-approved \`${prefix}\` is refused on every secret file shape and on a secret stdin`, () => {
+        for (const command of [...SECRET_SAMPLES.map((f) => `${prefix} ${f}`), `${prefix} < .env`]) {
+            const r = run(command);
+            assert.equal(r.status, 2, `expected \`${command}\` to be refused, got ${r.status}`);
+        }
+    });
+}

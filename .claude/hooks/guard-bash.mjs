@@ -6,7 +6,8 @@
 // most importantly the read-only upstream ublue-os/akmods, (b) running
 // destructive git commands, (c) running builds, kernel downloads, pushes,
 // `sudo`, package installs, local containers or signing on the developer's
-// workstation, and (d) writing real signing keys into certs/. It is NOT a
+// workstation, (d) writing real signing keys into certs/, and (e) printing a
+// secret file or saved login through a pre-approved command. It is NOT a
 // sandbox against deliberate obfuscation (eval of built strings, shell
 // variables, scripts written to disk and executed, aliases, ...). The real
 // boundaries are token scope, repository access and review of the changes;
@@ -162,6 +163,17 @@
 //       looked like paths in the tree. `cd tests && git log` still runs.
 //       A session whose directory (`cwd`) is outside the checkout counts as
 //       having left it.
+//   Secret files
+//   S1  A pre-approved command that prints what it reads naming a file that
+//       can hold secrets (.env, .env.*, .netrc, *.pem/.key/.priv/.p12/.pfx,
+//       id_rsa/id_dsa/id_ecdsa/id_ed25519) or a saved login (gh/hosts.yml,
+//       .docker/config.json, containers/auth.json), or a glob that can match
+//       one: each operand, --opt=VALUE value and `<` stdin file of jq, yq,
+//       shellcheck, actionlint and bats (also through npx), with a word bash
+//       expands first refused too (not a jq/yq expression such as `.a == $x`,
+//       nor a bats option value); a shell's script operand and stdin without a
+//       leading -c (`bash -n .env`); every path `git diff` is given; and any
+//       git reading one on stdin (`git log --stdin <.env`).
 //   Signing material
 //   K1  Writes (redirect, tee, cp, mv, install, ln, truncate, rsync, dd of=,
 //       openssl -out/-keyout (also -out=FILE), sed -i, curl -o/--output-dir,
@@ -221,14 +233,14 @@
 // holds this repository's rules (the list above), its messages and the hook's
 // entry point, and imports the reader.
 
-import { basename, relative, resolve } from 'node:path';
+import { basename, dirname, relative, resolve } from 'node:path';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
 // repositories that carry this guard; see shell-reader.mjs.
 import {
     ARGUMENT_ONLY_PROGRAMS, braceForms, BUDGET_MS, changesDirectory, CHDIR, closeParen, COMMAND_STRING_SEPARATORS, commandNameReader,
-    commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, firstWord, fishScripts,
+    commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, firstWord, fishScripts, globMatches,
     GIT_EXEC_OPTION, GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, isAssignment,
     KEYWORDS, MAX_UNLISTED_INNER, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend,
     startBudget, tokenize, unquoted, walkExpanded, WATCHED_ENV, WRAPPERS, wrapperTarget,
@@ -1783,10 +1795,14 @@ function checkBats(args) {
 }
 
 /** npx: check the bats command line when npx runs bats (and C1 when the directory may have changed). */
-function checkNpx(args, moved = false) {
+function checkNpx(args, moved = false, stdinFrom = undefined) {
     const at = args.findIndex((a) => /^bats(@[^/\s]*)?$/.test(a));
     if (at === -1) return null;
-    return checkBats(args.slice(at + 1)) ?? (moved ? refuseMovedCwd(`npx ${args[at]}`) : null);
+    return (
+        checkSecretFileRead('bats', args.slice(at + 1), stdinFrom) ??
+        checkBats(args.slice(at + 1)) ??
+        (moved ? refuseMovedCwd(`npx ${args[at]}`) : null)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2011,6 +2027,155 @@ function checkXargsCerts(cmd, args, words, cwdInCerts = false) {
             'Only read-only commands may take them (cat, grep, sha*sum, ...). Signing keys come from repository ' +
             'secrets in CI; change certs/ in a pull request a human reviews.'
     );
+}
+
+// ---------------------------------------------------------------------------
+// Reads of secret files (S1)
+// ---------------------------------------------------------------------------
+
+// Files that hold secrets, by the last part of their path: environment files,
+// .netrc, private keys and SSH private keys.
+const SECRET_FILE = /^(?:\.env(?:\..*)?|\.netrc|.*\.(?:pem|key|priv|p12|pfx)|id_(?:rsa|dsa|ecdsa|ed25519))$/i;
+// One name of each shape SECRET_FILE matches, to test what a glob may match.
+const SECRET_NAME_SAMPLES = ['.env', '.env.local', '.netrc', 'x.pem', 'x.key', 'x.priv', 'x.p12', 'x.pfx', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519'];
+// Saved logins, by folder and file name: the GitHub CLI token, and the
+// registry logins of docker and podman (`~/.config/containers/auth.json`,
+// `$XDG_RUNTIME_DIR/containers/auth.json`).
+const CREDENTIAL_FILES = [
+    ['gh', 'hosts.yml'],
+    ['gh', 'hosts.yaml'],
+    ['.docker', 'config.json'],
+    ['containers', 'auth.json'],
+];
+// Pre-approved programs that print what they read: jq and yq print the whole
+// file, shellcheck and actionlint quote the lines they flag, bats prints the
+// line it fails on.
+const SECRET_READERS = new Set(['jq', 'yq', 'shellcheck', 'actionlint', 'bats']);
+// `git diff` options whose next word is a string to search for, not a path.
+const DIFF_STRING_OPTIONS = new Set(['-S', '-G', '-I', '--ignore-matching-lines']);
+// `:!.env`, `:^.env` and `:(exclude).env` leave the file out of the diff.
+const EXCLUDE_PATHSPEC = /^:(?:[!^]|\((?:[^)]*,)?exclude[,)])/;
+
+const hasGlob = (s) => /[*?[]/.test(s);
+
+/** Whether one path part, literal or a glob, can be `name`. */
+function partFits(part, name) {
+    return hasGlob(part) ? globMatches(part, name) : part.toLowerCase() === name.toLowerCase();
+}
+
+/**
+ * Whether `word` names, or as a glob may match, a secret file or a saved
+ * login. Also read as `REV:path` and `:(top)path`, as git takes them.
+ */
+function namesSecretFile(word) {
+    const path = word
+        .slice(word.lastIndexOf(':') + 1)
+        .replace(/^\([^)]*\)/, '')
+        .replace(/\/+$/, '');
+    const name = basename(path);
+    const parent = basename(dirname(path));
+    if (SECRET_FILE.test(name)) return true;
+    if (hasGlob(name) && SECRET_NAME_SAMPLES.some((s) => globMatches(name, s))) return true;
+    return CREDENTIAL_FILES.some(([folder, file]) => partFits(name, file) && partFits(parent, folder));
+}
+
+/** Whether a jq or yq word is an expression rather than a path: `.a == $x`, `.[$i]`, `{a: .b}`. */
+function isExpression(word) {
+    return /\s|[|(){}[\]=,]/.test(word) || /^\.[A-Za-z_"[]/.test(word);
+}
+
+/** S1: refusal for `what` reading a secret file named by `word`. */
+function blockSecretRead(what, word) {
+    return block(
+        `Blocked: \`${what}\` reading \`${word}\`, a file that can hold secrets or a saved login (.env, .env.*, .netrc, ` +
+            'keys, SSH private keys, gh/hosts.yml, .docker/config.json, containers/auth.json). It prints what it reads, ' +
+            'and this command is pre-approved, so nothing would ask first. Leave that file out.'
+    );
+}
+
+/**
+ * S1: a pre-approved program that prints the files it reads may not name a
+ * secret file, as an operand, an option's `=VALUE`, or its stdin (`< .env`).
+ * A word bash expands first (`$F`, `$(...)`, backticks) is refused too when
+ * `expansion` is set, as it may name one; a jq or yq expression such as
+ * `.a == $x` is not a path and is left alone. The stdin word is always
+ * refused when bash expands it.
+ */
+function checkSecretFileRead(what, args, stdinFrom, expansion = false) {
+    const words = args.map((a) => [a.startsWith('-') && a.includes('=') ? a.slice(a.indexOf('=') + 1) : a, expansion]);
+    if (stdinFrom !== undefined) words.push([stdinFrom, true]);
+    const expressions = what === 'jq' || what === 'yq';
+    for (const [word, refuseExpansion] of words) {
+        spend();
+        // A jq or yq expression may hold `$x`, never `$(...)` or backticks.
+        const expression = expressions && word !== stdinFrom && isExpression(word) && !/\$\(|`/.test(word);
+        if (refuseExpansion && /[$`]/.test(word) && !expression) {
+            return block(
+                `Blocked: \`${what}\` reading \`${word}\`, a word bash expands before ${what} reads it ($VAR, $(...) or ` +
+                    'backticks); it may name a file that can hold secrets, and this command prints what it reads ' +
+                    'with no prompt. Name each file.'
+            );
+        }
+        const forms = braceForms(word);
+        if (forms === null) return block(`Blocked: \`${what} ${word}\` has more brace forms than this hook reads.`);
+        if (forms.some(namesSecretFile)) return blockSecretRead(what, word);
+    }
+    return null;
+}
+
+/**
+ * Index of a shell's `-c` option when it comes before the first operand, or
+ * -1. A shell stops reading options at its first operand or `--`; a later
+ * `-c` is only a positional parameter, and the operand is the script file
+ * (`bash -n .env -c x` parses .env). `-o`/`-O` (also `+o`, `+O`, or ending a
+ * cluster), `--rcfile` and `--init-file` take the next word as their value.
+ */
+function leadingCIndex(args) {
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === '--' || !/^[-+]/.test(a) || a.length === 1) return -1;
+        if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(a)) return i;
+        if (a === '--rcfile' || a === '--init-file' || (/[oO]$/.test(a) && !a.startsWith('--'))) i++;
+    }
+    return -1;
+}
+
+/**
+ * S1 for git: `git diff` prints whole files, since two operands that are not
+ * both in the index are diffed as plain files with no --no-index
+ * (`git diff /dev/null .env`), so no operand of it may name a secret file.
+ * And no git command may read one on stdin (`git log --stdin <.env` prints
+ * each line it cannot read as a revision).
+ */
+function checkGitSecretRead(args, stdinFrom) {
+    if (stdinFrom !== undefined) {
+        const r = checkSecretFileRead('git', [], stdinFrom);
+        if (r) return r;
+    }
+    let at = 0;
+    while (at < args.length && args[at].startsWith('-')) {
+        if (GIT_GLOBAL_OPTIONS_WITH_VALUE.includes(args[at])) at++;
+        at++;
+    }
+    if (args[at] !== 'diff') return null;
+    let dashdash = false;
+    for (let i = at + 1; i < args.length; i++) {
+        spend();
+        const a = args[i];
+        if (!dashdash && a === '--') {
+            dashdash = true;
+            continue;
+        }
+        if (!dashdash && DIFF_STRING_OPTIONS.has(a)) {
+            i++;
+            continue;
+        }
+        if (!dashdash && a.startsWith('-')) continue;
+        const forms = braceForms(a);
+        if (forms === null) return block(`Blocked: \`git diff ${a}\` has more brace forms than this hook reads.`);
+        if (forms.some((f) => !EXCLUDE_PATHSPEC.test(f) && namesSecretFile(f))) return blockSecretRead('git diff', a);
+    }
+    return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2428,7 +2593,8 @@ function checkSegment(words, state) {
         // any repository `git diff A B` is a plain-file read of both.
         if (left || state.cwdLeft) return refuseLeftCheckout(`git ${args.join(' ')}`, state.linking);
         const dir = gitChdirLeaves(args, moved);
-        return dir === null ? null : refuseLeftCheckout(`git -C ${dir}`);
+        if (dir !== null) return refuseLeftCheckout(`git -C ${dir}`);
+        return checkGitSecretRead(args, stdinFrom);
     }
     if (cmd === 'node' || cmd === 'nodejs') {
         const r = checkNode(cmd, args, { ...(state.exportedEnv ?? {}), ...inlineEnv });
@@ -2465,6 +2631,13 @@ function checkSegment(words, state) {
             // The script is the first non-option word after -c (`sh -c -- 'cmd'`, `sh -c -x 'cmd'`).
             const script = c === -1 ? undefined : args.slice(c + 1).find((a) => !a.startsWith('-'));
             scripts = script === undefined ? [] : [script];
+        }
+        // S1: without a leading -c the shell reads its script from an operand or
+        // stdin, and prints the lines it cannot parse, under `bash -n` with no
+        // prompt (`bash -n .env`, `bash -n .env -c x`, `bash -n < .env`).
+        if (!scripts.length || leadingCIndex(args) === -1) {
+            const secret = checkSecretFileRead(cmd, args, stdinFrom);
+            if (secret) return secret;
         }
         if (scripts.length) {
             for (const script of scripts) {
@@ -2539,10 +2712,16 @@ function checkSegment(words, state) {
     if (CONTAINER_ENGINES.has(cmd)) return checkContainerEngine(cmd, args);
     if (cmd === 'cosign') return checkCosign(args);
     if (cmd === 'skopeo') return checkSkopeo(args);
+    if (SECRET_READERS.has(cmd)) {
+        // bats refuses a word the shell expands in checkBatsSourced(), and its
+        // option values (`-o "$TMPDIR/bats"`) are folders it writes to.
+        const secret = checkSecretFileRead(cmd, args, stdinFrom, cmd !== 'bats');
+        if (secret) return secret;
+    }
     if (cmd === 'actionlint') return checkActionlint(args);
     if (cmd === 'yq') return checkYq(args);
     if (cmd === 'bats') return checkBats(args) ?? (moved ? refuseMovedCwd('bats') : null);
-    if (cmd === 'npx') return checkNpx(args, moved);
+    if (cmd === 'npx') return checkNpx(args, moved, stdinFrom);
     return checkUnlistedProgram(w, inlineEnv, nested);
 }
 

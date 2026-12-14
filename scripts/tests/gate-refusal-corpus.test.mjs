@@ -53,33 +53,11 @@ const corpus = JSON.parse(raw.toString('utf8'));
 const OVER_REFUSED = new Set(['allow-quoted-substitution-array', 'dir-change-cdpath-allow-root']);
 
 const KNOWN_GAPS = new Set([
-    'plain-file-two-operands',
-    'plain-file-after-dashdash',
+    // A redirection opens its target before git runs; the target is not read.
     'redirect-write',
     'redirect-write-before-command',
-    'stdin-redirect',
-    'brace-expansion',
+    // Braces build `--output=` out of pieces; options are not brace-expanded.
     'brace-expansion-flag',
-    'command-substitution',
-    'backtick-substitution',
-    'wrapper-timeout',
-    'later-line',
-    'later-separator',
-    'unlisted-script-command-string',
-    // Each spells git with a wildcard or an extended glob group in front of
-    // the plain two-operand `git diff /dev/null ./.env`, which is
-    // plain-file-two-operands above: the name is read, the command is allowed.
-    'name-bare-glob',
-    'unlisted-name-bare-glob',
-    'name-extglob-path',
-    'name-extglob-bare',
-    'unlisted-name-extglob',
-    'name-extglob-command-string',
-    'name-continuation-extglob-string',
-    // The command substitution in the here-document body is read and checked;
-    // what it runs is the plain two-operand `git diff /dev/null .env`, which is
-    // plain-file-two-operands above.
-    'heredoc-unquoted-quote-parity',
 ]);
 
 // The command prefix each wildcard Bash(...) allow rule covers. The fleet
@@ -216,6 +194,7 @@ const CLASS_KEYWORDS = {
     'named repository': ['--git-dir'],
     'option that reads a file': ['--shallow-file'],
     'plain-file read': ['--no-index', 'plain file'],
+    'redirection': ['git log --stdin'],
     'shell expansion': ['substitution inside double quotes', "$'...'"],
     'unlisted program': ['setarch'],
     'wrapper': ['wrapper'],

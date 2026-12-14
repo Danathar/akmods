@@ -162,6 +162,18 @@ Writes and host safety:
   `skopeo` other than `inspect` and `list-tags`.
 - **Pre-approved tools:** options that make `node --test`, `actionlint`, `yq`,
   `bats` or `bash -n` run other code or write files.
+- **Secret files:** a pre-approved command that prints what it reads naming a
+  file that can hold secrets or a saved login: `.env`, `.env.*`, `.netrc`,
+  `*.pem`, `*.key`, `*.priv`, `*.p12`, `*.pfx`, the SSH private keys
+  (`id_rsa`, `id_ed25519`, ...), `gh/hosts.yml`, `.docker/config.json` and
+  `containers/auth.json`. This covers each operand, `--option=VALUE` value and
+  `<` stdin file of `jq`, `yq`, `shellcheck`, `actionlint` and `bats`; a
+  shell's script operand and stdin when it is not given `-c` first
+  (`bash -n .env`); every path `git diff` is given, since it diffs two files
+  outside the index as plain files (`git diff /dev/null .env`); and any git
+  command reading one on stdin (`git log --stdin <.env`). A glob that can
+  match such a file, and a word bash expands first (`$F`, `$(...)`), are
+  refused too, except a `jq` or `yq` expression such as `.a == $x`.
 - **Signing material:** recognised writes (a redirection, `tee`, `cp`,
   `curl -o`, `tar -x` and the like) to a private-key file or under `certs/`
   (`*.test` files excepted), and any other command naming a path under `certs/`
@@ -263,13 +275,15 @@ How it finds the commands to check:
 Do not rely on the guard for these. Putting one behind a program such as
 `timeout` or `script -qc` does not get it refused.
 
-- `git diff` on two plain files without `--no-index`, such as
-  `git diff /dev/null ./.env` or `git diff -- /dev/null .env`, including when a
-  wildcard or extglob spells `git`.
-- Redirections, which are checked only for signing material:
-  `git diff HEAD >.env`, `>.env git diff HEAD`, `git log --stdin <.env`.
-- Expansion in arguments: braces (`git log -p --outpu{t,t}=.env -1`) and the
-  output of a substitution (`git diff $(printf /dev/null) .env`).
+- `git diff` on two plain files without `--no-index` when neither is a
+  secret file, such as `git diff /dev/null /etc/passwd` or
+  `git diff /dev/null ../other/file`.
+- Writing redirections, which are checked only for signing material:
+  `git diff HEAD >.env`, `>.env git diff HEAD`.
+- Braces that build an option (`git log -p --outpu{t,t}=.env -1`).
+- A secret file read by a command `.claude/settings.json` does not
+  pre-approve (`cat .env` asks first), or under a name the secret-file list
+  does not know.
 - Commands it does not check, which `.claude/settings.json` does not
   pre-approve either: `git blame --contents .env README.md`,
   `git branch -D topic`, `skopeo inspect --registries-conf ./.env` and a
