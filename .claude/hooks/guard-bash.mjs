@@ -162,6 +162,18 @@
 //       looked like paths in the tree. `cd tests && git log` still runs.
 //       A session whose directory (`cwd`) is outside the checkout counts as
 //       having left it.
+//   Secret files
+//   S1  jq, yq, shellcheck, actionlint and bats (pre-approved with any arguments),
+//       a shell run without -c (the pre-approved `bash -n`), and `git diff` with
+//       a path operand print lines of the files they read. Each is refused when
+//       an operand, an `--option=VALUE` value or a `<` stdin file names one that
+//       holds secrets: .env and .env.*, .netrc, *.key, *.pem, *.priv, *.p12,
+//       *.pfx, *.jks, SSH private keys (id_rsa, id_dsa, id_ecdsa, id_ed25519,
+//       anything under .ssh/ but *.pub), gh/hosts.yml, .docker/config.json and
+//       containers/auth.json. Brace forms are read, and a wildcard that can
+//       match such a name (`.e*`, `*.key`) counts. For jq and yq a bare word
+//       such as `.data.key` is a filter, not a file. Any git command is also
+//       refused with such a file on stdin (`git log --stdin <.env`).
 //   Signing material
 //   K1  Writes (redirect, tee, cp, mv, install, ln, truncate, rsync, dd of=,
 //       openssl -out/-keyout (also -out=FILE), sed -i, curl -o/--output-dir,
@@ -229,7 +241,7 @@ import { fileURLToPath } from 'node:url';
 import {
     ARGUMENT_ONLY_PROGRAMS, braceForms, BUDGET_MS, changesDirectory, CHDIR, closeParen, COMMAND_STRING_SEPARATORS, commandNameReader,
     commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, firstWord, fishScripts,
-    GIT_EXEC_OPTION, GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, isAssignment,
+    GIT_EXEC_OPTION, GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, globMatches, isAssignment,
     KEYWORDS, MAX_UNLISTED_INNER, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend,
     startBudget, tokenize, unquoted, walkExpanded, WATCHED_ENV, WRAPPERS, wrapperTarget,
 } from './shell-reader.mjs';
@@ -1783,10 +1795,14 @@ function checkBats(args) {
 }
 
 /** npx: check the bats command line when npx runs bats (and C1 when the directory may have changed). */
-function checkNpx(args, moved = false) {
+function checkNpx(args, moved = false, stdinFrom = undefined) {
     const at = args.findIndex((a) => /^bats(@[^/\s]*)?$/.test(a));
     if (at === -1) return null;
-    return checkBats(args.slice(at + 1)) ?? (moved ? refuseMovedCwd(`npx ${args[at]}`) : null);
+    return (
+        checkBats(args.slice(at + 1)) ??
+        checkSecretRead('bats', args.slice(at + 1), stdinFrom) ??
+        (moved ? refuseMovedCwd(`npx ${args[at]}`) : null)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2042,6 +2058,102 @@ function checkFindExec(args, state, moved, left) {
     }
     return null;
 }
+
+// ---------------------------------------------------------------------------
+// Secret files printed by a pre-approved program (S1)
+// ---------------------------------------------------------------------------
+
+// File names that hold secrets: .env and .env.* (not .envrc), netrc files,
+// private keys by extension, and SSH private keys. A name ending `.pub` is public.
+const SECRET_NAME = /^(?:\.env(?:\..*)?|\.netrc|_netrc|id_(?:rsa|dsa|ecdsa|ed25519)(?:[-_.].*)?|.+\.(?:key|pem|priv|p12|pfx|jks))$/i;
+// Dotfiles that are secrets under any reading. Where a program takes a filter
+// (jq, yq), any other bare dot word, such as `.data.key`, is a path into the
+// document and not a file name.
+const SECRET_DOTFILE = /^\.(?:env(?:\..*)?|netrc)$/i;
+// Credential files known by their folder: the GitHub CLI login, the container
+// registry logins, and anything under ~/.ssh other than a public key.
+const SECRET_PATH = /(?:^|\/)(?:gh\/hosts\.yml|\.docker\/config\.json|containers\/auth\.json)$/;
+const SSH_PATH = /(?:^|\/)\.ssh\/[^/]+$/;
+// File names a wildcard is matched against (`jq . *.key`, `shellcheck .e*`).
+// Folder-and-file samples a wildcard anywhere in the last segments is matched against, segment by segment.
+const SECRET_PATH_SAMPLES = ['gh/hosts.yml', '.docker/config.json', 'containers/auth.json', '.ssh/id_rsa', '.ssh/config', '.ssh/known_hosts', '.ssh/authorized_keys'];
+const SECRET_SAMPLES = ['.env', '.env.local', '.netrc', 'id_rsa', 'id_ed25519', 'server.pem', 'cosign.key', 'x.priv', 'x.p12'];
+
+/** Whether `word`, one brace form of an argument, names (or as a wildcard may name) a file that holds secrets. */
+function namesSecretFile(word, filter = false) {
+    // Collapse `//` and drop `/./` so `gh//hosts.yml` and `gh/./hosts.yml` read as `gh/hosts.yml`.
+    let path = word.replace(/\/{2,}/g, '/');
+    while (/\/\.\//.test(path)) path = path.replace(/\/\.\//g, '/');
+    path = path.replace(/\/\.$/, '').replace(/\/+$/, '');
+    const name = basename(path);
+    if (SECRET_PATH.test(path)) return true;
+    if (SSH_PATH.test(path) && !name.endsWith('.pub')) return true;
+    const filterWord = filter && name.startsWith('.') && !path.includes('/') && !SECRET_DOTFILE.test(name);
+    if (!filterWord && SECRET_NAME.test(name) && !name.toLowerCase().endsWith('.pub')) return true;
+    if (/[*?[]/.test(path)) {
+        const segs = path.split('/');
+        const pathHit = SECRET_PATH_SAMPLES.some((sample) => {
+            const parts = sample.split('/');
+            if (segs.length < parts.length) return false;
+            const tail = segs.slice(segs.length - parts.length);
+            if (parts[0] === '.ssh' && tail[1].toLowerCase().endsWith('.pub')) return false;
+            return parts.every((part, i) => (!part.startsWith('.') || tail[i].startsWith('.')) && globMatches(tail[i], part));
+        });
+        if (pathHit) return true;
+    }
+    if (/[*?[]/.test(name)) {
+        // Bash does not let a leading wildcard match a leading dot.
+        return SECRET_SAMPLES.some((s) => (!s.startsWith('.') || name.startsWith('.')) && globMatches(name, s));
+    }
+    return false;
+}
+
+/**
+ * A program that prints lines of the files it reads: jq and yq print their
+ * input (`jq -R . .env`), shellcheck and actionlint quote each line they flag,
+ * and bats prints the line it fails to run. Each is pre-approved in
+ * .claude/settings.json with any arguments, so pointed at a file that holds a
+ * secret it would print it with no prompt. No word may name one, as an
+ * operand, as an option's `=VALUE`, or as the file on stdin (`< .env`).
+ * jq and yq also take a filter, so `.data.key` there is not a file name.
+ */
+function checkSecretRead(what, args, stdinFrom, filter = false) {
+    const words = args.map((a) => (a.startsWith('-') && a.includes('=') ? a.slice(a.indexOf('=') + 1) : a));
+    if (stdinFrom !== undefined) words.push(stdinFrom);
+    for (const word of words) {
+        spend();
+        const forms = braceForms(word);
+        if (forms === null) return block(`Blocked: \`${what} ${word}\` has more brace forms than this hook reads.`);
+        if (forms.some((f) => namesSecretFile(f, filter))) {
+            return block(
+                `Blocked: \`${what}\` reading \`${word}\`, a file that can hold secrets (.env, .env.*, .netrc, private keys, ` +
+                    `~/.ssh, the GitHub CLI or registry logins); ${what} prints lines of the files it reads, and it is ` +
+                    'pre-approved, so nothing would ask first. Leave that file out.'
+            );
+        }
+    }
+    return null;
+}
+
+/** `git diff` prints any file it is given as a plain file when one operand is outside the tree, and `git log --stdin` reads a list from stdin. */
+function checkGitSecretRead(args, stdinFrom) {
+    const sub = gitSubcommand(args);
+    return checkSecretRead(`git ${sub ?? ''}`.trim(), sub === 'diff' ? args : [], stdinFrom);
+}
+
+/** Index of the shell's leading `-c` option, or -1: a shell stops reading options at its first operand or `--`. */
+function leadingCIndex(args) {
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === '--' || !/^[-+]/.test(a) || a.length === 1) return -1;
+        if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(a)) return i;
+        if (a === '--rcfile' || a === '--init-file' || (/[oO]$/.test(a) && !a.startsWith('--'))) i++;
+    }
+    return -1;
+}
+
+// Programs checkSegment() reads for a secret file (S1).
+const SECRET_PRINTERS = new Set(['jq', 'yq', 'shellcheck', 'actionlint', 'bats', 'checkbashisms', 'shfmt']);
 
 // Every name checkSegment() checks or looks through.
 const CHECKED_NAMES = new Set([...LOOKTHROUGH, 'systemd-run']);
@@ -2428,7 +2540,9 @@ function checkSegment(words, state) {
         // any repository `git diff A B` is a plain-file read of both.
         if (left || state.cwdLeft) return refuseLeftCheckout(`git ${args.join(' ')}`, state.linking);
         const dir = gitChdirLeaves(args, moved);
-        return dir === null ? null : refuseLeftCheckout(`git -C ${dir}`);
+        if (dir !== null) return refuseLeftCheckout(`git -C ${dir}`);
+        // S1: `git diff /dev/null .env` and `git log --stdin <.env` print the file.
+        return checkGitSecretRead(args, stdinFrom);
     }
     if (cmd === 'node' || cmd === 'nodejs') {
         const r = checkNode(cmd, args, { ...(state.exportedEnv ?? {}), ...inlineEnv });
@@ -2475,8 +2589,14 @@ function checkSegment(words, state) {
                 const r = checkCommand(script, nested());
                 if (r) return r;
             }
-            return null;
+            // A -c after the first operand is only a positional parameter: the operand is the script file.
+            if (leadingCIndex(args) !== -1) return null;
         }
+        // S1: without -c the shell reads its script from an operand, an option's
+        // file (--rcfile) or stdin, and prints each line it cannot parse
+        // (`line 1: \`API_TOKEN=abc ...'`), `bash -n` included.
+        const secret = checkSecretRead(cmd, args, stdinFrom);
+        if (secret) return secret;
         // `bash -n file` only parses the file; any other shell invocation runs it.
         const syntaxOnly = args.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a));
         const target = args.find(isHostScript);
@@ -2539,10 +2659,13 @@ function checkSegment(words, state) {
     if (CONTAINER_ENGINES.has(cmd)) return checkContainerEngine(cmd, args);
     if (cmd === 'cosign') return checkCosign(args);
     if (cmd === 'skopeo') return checkSkopeo(args);
-    if (cmd === 'actionlint') return checkActionlint(args);
-    if (cmd === 'yq') return checkYq(args);
-    if (cmd === 'bats') return checkBats(args) ?? (moved ? refuseMovedCwd('bats') : null);
-    if (cmd === 'npx') return checkNpx(args, moved);
+    // S1: each of these prints lines of the files it is given.
+    const printsFiles = (filter = false) => checkSecretRead(cmd, args, stdinFrom, filter);
+    if (cmd === 'actionlint') return checkActionlint(args) ?? printsFiles();
+    if (cmd === 'yq') return checkYq(args) ?? printsFiles(true);
+    if (cmd === 'bats') return checkBats(args) ?? printsFiles() ?? (moved ? refuseMovedCwd('bats') : null);
+    if (cmd === 'npx') return checkNpx(args, moved, stdinFrom);
+    if (SECRET_PRINTERS.has(cmd)) return printsFiles(cmd === 'jq') ?? checkUnlistedProgram(w, inlineEnv, nested);
     return checkUnlistedProgram(w, inlineEnv, nested);
 }
 
