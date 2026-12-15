@@ -177,7 +177,8 @@ test('the required checks have rows, and only rows that say so are not required'
 });
 
 // The first code span of a job row's first action is a command the job runs,
-// as the job writes it (`bash ` dropped), so the local command is the CI one.
+// as the job writes it (`bash ` dropped), so the local command is the CI one. A
+// multi-line step (`node --test \` plus flags) counts by its first line's leading words.
 test('the first action of a job row is a command its job runs', () => {
     for (const row of signalRows().filter((r) => r.check && !FIRST_ACTION_NOT_A_COMMAND.has(r.check))) {
         const [command] = codeSpans(row.action);
@@ -186,7 +187,7 @@ test('the first action of a job row is a command its job runs', () => {
             .filter((j) => j.name === row.check)
             .flatMap((j) => j.run)
             .map((l) => l.replace(/^bash /, ''));
-        assert.ok(run.includes(command), `${row.signal}: ${JSON.stringify(command)} is not a line its job runs (${run.join(' / ')})`);
+        assert.ok(run.some((l) => l === command || l.startsWith(`${command} `)), `${row.signal}: ${JSON.stringify(command)} is not a line its job runs (${run.join(' / ')})`);
     }
     for (const name of FIRST_ACTION_NOT_A_COMMAND.keys()) {
         assert.ok(signalRows().some((r) => r.check === name), `FIRST_ACTION_NOT_A_COMMAND names ${name}, which has no row`);
