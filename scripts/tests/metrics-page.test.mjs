@@ -326,7 +326,9 @@ test('Running it: --repo reads another repository and --date names the files', (
 });
 
 test('Running it: the test command is the one CI runs', () => {
-    const ci = /^ +run: (node --test.*)$/m.exec(read('.github/workflows/agent-tooling.yml'));
+    // The CI step is a multi-line `run: |` block that adds coverage flags, so match the command's
+    // own words (`node --test`, whole-repo discovery) at the start of a run line or a block line.
+    const ci = /^ +(?:run: )?(node --test)(?: .*)?$/m.exec(read('.github/workflows/agent-tooling.yml'));
     assert.ok(ci, 'agent-tooling.yml has no node --test step');
     assert.equal(pageCommand('tests').join(' '), ci[1]);
 });
