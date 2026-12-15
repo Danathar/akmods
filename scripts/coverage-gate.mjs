@@ -12,8 +12,14 @@
 //   3. tags that name no known patch (typos, patches removed from the registry)
 //      are failures, so tags cannot rot.
 // Thresholds live in .coverage-thresholds.json.
-// Usage: node scripts/coverage-gate.mjs [--config <file>] [--root <dir>]
-import { readFileSync, readdirSync } from 'node:fs';
+//
+// With `--lcov <file>` the gate instead reads an lcov report (SF/LF/LH records,
+// as `node --test --test-reporter=lcov` writes) and checks only the ceilings in
+// the `lcov_areas` section: the most lines of each file that no node test runs.
+// A ceiling catches a new refusal in the Bash guard that no test reaches, which
+// a few lines in a file of thousands never show as a percentage drop.
+// Usage: node scripts/coverage-gate.mjs [--config <file>] [--root <dir>] [--lcov <file>]
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -104,9 +110,72 @@ export function evaluate(cfg, patches, tags, testCount) {
 export function renderTable(rows) {
     const lines = ['| area | measured | floor | status |', '| --- | ---: | ---: | --- |'];
     for (const r of rows) {
-        lines.push(`| ${r.area} | ${r.measured} | ${r.floor} | ${r.ok ? 'ok' : 'BELOW FLOOR'} |`);
+        lines.push(`| ${r.area} | ${r.measured} | ${r.floor} | ${r.ok ? 'ok' : (r.failText ?? 'BELOW FLOOR')} |`);
     }
     return lines.join('\n');
+}
+
+/**
+ * Parses an lcov report into [{ file, covered_lines, total_lines }], one per SF
+ * record. A record missing LF or LH keeps that count absent, so evaluateLcov
+ * fails it instead of passing it.
+ */
+export function parseLcov(text) {
+    const files = [];
+    let cur = null;
+    for (const line of text.split(/\r?\n/)) {
+        if (line.startsWith('SF:')) cur = { file: line.slice(3) };
+        else if (cur && line.startsWith('LF:')) cur.total_lines = line.slice(3);
+        else if (cur && line.startsWith('LH:')) cur.covered_lines = line.slice(3);
+        else if (cur && line === 'end_of_record') {
+            files.push(cur);
+            cur = null;
+        }
+    }
+    if (cur) files.push(cur);
+    return files;
+}
+
+/**
+ * Checks the `lcov_areas` ceilings: for each area, total_lines - covered_lines
+ * of its file must not exceed ceiling.missing_lines.
+ * @param {object} cfg parsed .coverage-thresholds.json
+ * @param {{file: string, covered_lines?: string, total_lines?: string}[]|null} files parsed lcov (null = no report)
+ * @returns {{rows: object[], failures: string[]}}
+ */
+export function evaluateLcov(cfg, files) {
+    const rows = [];
+    const failures = [];
+    const areas = cfg?.lcov_areas;
+    if (!areas || typeof areas !== 'object' || Object.keys(areas).length === 0) {
+        return { rows, failures: ['no lcov_areas configured'] };
+    }
+    if (!files) return { rows, failures: ['no lcov report'] };
+    for (const [area, a] of Object.entries(areas)) {
+        const max = a?.ceiling?.missing_lines;
+        if (!Number.isInteger(max) || max < 0) {
+            failures.push(`${area}: ceiling.missing_lines must be a non-negative integer`);
+            continue;
+        }
+        const want = a?.file;
+        const matches = typeof want === 'string' && want ? files.filter((f) => f.file === want || f.file.endsWith(`/${want}`)) : [];
+        if (matches.length !== 1) {
+            failures.push(`${area}: ${matches.length} lcov records match ${want ?? '(no file configured)'}`);
+            continue;
+        }
+        const num = (v) => (v === undefined || v === '' ? NaN : Number(v));
+        const total = num(matches[0].total_lines);
+        const covered = num(matches[0].covered_lines);
+        if (!Number.isInteger(total) || !Number.isInteger(covered) || covered < 0 || covered > total) {
+            failures.push(`${area}: LF/LH not present in the lcov record`);
+            continue;
+        }
+        const missing = total - covered;
+        const ok = missing <= max;
+        rows.push({ area, measured: `${missing} of ${total} lines run by no test`, floor: `at most ${max}`, ok, failText: 'ABOVE CEILING' });
+        if (!ok) failures.push(`${area}: ${missing} of ${total} lines are run by no test, above the ceiling of ${max}`);
+    }
+    return { rows, failures };
 }
 
 function loadBats(dir) {
@@ -127,9 +196,22 @@ function main(argv) {
     };
     const root = resolve(arg('--root', process.cwd()));
     const cfg = JSON.parse(readFileSync(resolve(root, arg('--config', '.coverage-thresholds.json')), 'utf8'));
+    if (argv.includes('--lcov')) {
+        // A bare trailing --lcov must not fall back to the patch check and pass.
+        const lcovFile = arg('--lcov') ?? '';
+        const p = resolve(root, lcovFile);
+        const files = lcovFile && existsSync(p) ? parseLcov(readFileSync(p, 'utf8')) : null;
+        const r = evaluateLcov(cfg, files);
+        report(r.rows, files ? r.failures : [`no lcov report at ${lcovFile}`]);
+        return;
+    }
     const patches = parseRegistry(readFileSync(resolve(root, cfg.registry), 'utf8'));
     const { tags, tests } = loadBats(resolve(root, cfg.testsDir));
     const { rows, failures } = evaluate(cfg, patches, tags, tests);
+    report(rows, failures);
+}
+
+function report(rows, failures) {
     console.log(renderTable(rows));
     if (failures.length) {
         console.error('\nCoverage gate FAILED:');

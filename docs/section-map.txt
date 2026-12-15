@@ -292,6 +292,8 @@
   prose: narrative: what a green check does and does not prove here
 ## Signals
   joined: scripts/tests/quality-signals.test.mjs
+## Lines of the guard no test runs
+  prose: unchecked: the node --test coverage command and the lcov ceiling rule in .coverage-thresholds.json
 ## Mutation check on changed lines
   prose: unchecked: what scripts/mutation-check.mjs runs and when agent-tooling.yml skips it
 ## Reading them together

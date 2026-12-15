@@ -154,6 +154,20 @@
             "original": "/^(?:--|\u2014) hive:.*(^|\\s)agent=\\S+/",
             "replacement": "/^(?:--|\u2014) hive:.*(^|\\s)agent=\\S/",
             "reason": "Equivalent: the pattern is only tested for a match and never captures, so requiring one non-space character matches exactly the same lines as requiring one or more."
+        },
+        {
+            "file": "scripts/coverage-gate.mjs",
+            "mutator": "OptionalChaining",
+            "original": "a?.file",
+            "replacement": "a.file",
+            "reason": "Equivalent: a is only reached here after a?.ceiling?.missing_lines was a valid integer, which needs a to be an object, so a is never null or undefined and a.file reads the same value."
+        },
+        {
+            "file": "scripts/coverage-gate.mjs",
+            "mutator": "ConditionalExpression",
+            "original": "v === undefined",
+            "replacement": "false",
+            "reason": "Equivalent: with the undefined test gone, Number(undefined) is NaN, which is what the undefined branch returns, so the result is the same."
         }
     ]
 }
