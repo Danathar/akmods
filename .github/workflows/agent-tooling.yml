@@ -4,6 +4,9 @@ name: Agent tooling
 # **/*.test.mjs from the repo root): the Claude Code hooks under .claude/hooks/
 # tests and the helper scripts under scripts/tests. Other slices add test files
 # without touching this workflow. No path filter, so the check always reports.
+# The same run records line coverage of the guard hook and its shell reader, and
+# a second step fails when more lines go unrun than `lcov_areas` in
+# .coverage-thresholds.json allows (#419).
 #
 # The `mutation` job is advisory (#192) and never a required check: on a pull
 # request it mutates the changed lines of .claude/hooks/*.mjs and scripts/*.mjs
@@ -40,7 +43,16 @@ jobs:
           node-version: '26'
 
       - name: Run node tests
-        run: node --test
+        run: |
+          mkdir -p coverage
+          node --test --experimental-test-coverage \
+            --test-coverage-include='.claude/hooks/guard-bash.mjs' \
+            --test-coverage-include='.claude/hooks/shell-reader.mjs' \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=lcov --test-reporter-destination=coverage/node.lcov
+
+      - name: Lines of the guard no test runs
+        run: node scripts/coverage-gate.mjs --lcov coverage/node.lcov
 
   mutation:
     name: Mutation check on changed lines (advisory)

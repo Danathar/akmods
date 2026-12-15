@@ -36,7 +36,8 @@ ever reaches stays unnoticed once it has merged: four such refusals (`git config
 rename-section`, `gh repo <write>` without the fork as its target, and the command `distrobox-host-exec` runs
 on the host) could each be deleted with every test still passing. `lcov_areas` in `.coverage-thresholds.json`
 caps how many lines of `.claude/hooks/guard-bash.mjs` and `.claude/hooks/shell-reader.mjs` the node tests may
-leave unrun. To check it locally:
+leave unrun. The `Agent tooling (node --test)` job in `agent-tooling.yml` runs this check on every pull request
+and push to `main`, in a step named `Lines of the guard no test runs`. To check it locally:
 
 ```bash
 node --test --experimental-test-coverage \
