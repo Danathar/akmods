@@ -71,6 +71,9 @@ const allowed = [
     'git config --show-origin --list',
     'git config --show-scope --get remote.origin.url',
     'git config get --show-origin remote.origin.url',
+    'git config rename-section alias.old alias.new',
+    'gh repo sync Danathar/akmods',
+    'distrobox-host-exec ls /var/home',
     'git push origin acmm/c',
     'git push -u origin acmm/c',
     'git push --set-upstream origin acmm/c',
@@ -444,6 +447,9 @@ const blocked = [
     ['gh pr merge https://github.com/ublue-os/akmods/pull/9 --repo Danathar/akmods', 'another repository'],
     ['gh issue comment 3 --body hi --repo Danathar/tududi', 'Danathar/tududi'],
     ['gh repo set-default ublue-os/akmods', 'set-default'],
+    // a repo-scoped write must name the fork as its positional argument
+    ['gh repo sync', 'without an explicit Danathar/akmods target'],
+    ['gh repo create other-repo --public', 'without an explicit Danathar/akmods target'],
     // --- G2: unknown / non-read-only gh groups fail closed ---
     ['gh alias set pc "pr create"', 'allowlist'],
     ['gh frobnicate', 'allowlist'],
@@ -522,6 +528,12 @@ const blocked = [
     ['git config url.https://x/.insteadOf https://github.com/Danathar/akmods', 'redirect pushes'],
     ['git config credential.helper store', 'credentials'],
     ['git config --edit', 'redirect pushes'],
+    // the modern `edit` verb opens the same editor as --edit
+    ['git config edit', '`git config edit`'],
+    ['git config --global edit', '`git config edit`'],
+    // renaming a harmless section into a remote section adopts its keys
+    ['git config rename-section foo remote.origin', 'rename-section'],
+    ['git config --rename-section foo url.https://x/', 'rename-section'],
     // --show-origin/--show-scope only change how a read is printed; git 2.47
     // still writes `key value` with --show-scope, so they do not make it a read.
     ['git config --show-scope remote.origin.url https://github.com/someone/other.git', 'could redirect'],
@@ -1142,6 +1154,9 @@ const blocked = [
     ['distrobox-host-exec', 'no command'],
     ["echo 'sudo ls' | distrobox-host-exec", 'no command'],
     ['distrobox-host-exec <<EOF\nsudo ls\nEOF', 'no command'],
+    // the command distrobox-host-exec runs on the host is checked like any other
+    ['distrobox-host-exec sudo ls', 'privilege escalation'],
+    ['distrobox-host-exec -- git push --force origin main', 'force push'],
     // --- L1: pre-approved linters and test runners that run a program or write files ---
     ['actionlint -shellcheck=./fetch-kernel.sh', 'actionlint -shellcheck'],
     ['actionlint -shellcheck /usr/bin/sudo', 'actionlint -shellcheck'],

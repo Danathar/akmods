@@ -29,6 +29,26 @@ tooling* are sound; it does **not** prove a real kernel/akmod build works. Real 
 | Auto issues | `auto-issues.yml` (weekly) | Upstream has commits the fork has not merged for a week or more, or the condition for removing fork patch T6 is met. It opens, refreshes and closes one issue per signal. | Follow the issue: the upstream merge procedure in [AGENTS.md](../AGENTS.md), or the T6 entry of [FORK-PATCHES.md](../FORK-PATCHES.md). |
 | Auto-QA | `auto-qa.yml` (weekly) | The Node tests failed as its smoke check, or a workflow in `.github/auto-qa-tuning.json` flaked often enough on `main` that it proposes a retry change. | Read the `Auto-QA: flaky-check tuning proposed` issue and apply its diff in a pull request. |
 
+## Lines of the guard no test runs
+
+The mutation check only looks at lines a pull request changes, so a refusal in the guard hook that no test
+ever reaches stays unnoticed once it has merged: four such refusals (`git config edit`, `git config
+rename-section`, `gh repo <write>` without the fork as its target, and the command `distrobox-host-exec` runs
+on the host) could each be deleted with every test still passing. `lcov_areas` in `.coverage-thresholds.json`
+caps how many lines of `.claude/hooks/guard-bash.mjs` and `.claude/hooks/shell-reader.mjs` the node tests may
+leave unrun. To check it locally:
+
+```bash
+node --test --experimental-test-coverage \
+  --test-coverage-include='.claude/hooks/guard-bash.mjs' --test-coverage-include='.claude/hooks/shell-reader.mjs' \
+  --test-reporter=dot --test-reporter-destination=stdout \
+  --test-reporter=lcov --test-reporter-destination=/tmp/node.lcov
+node scripts/coverage-gate.mjs --lcov /tmp/node.lcov
+```
+
+Above the ceiling, add a test that reaches the new lines. Lowering a ceiling is routine; raising one needs a
+reason in the commit message.
+
 ## Mutation check on changed lines
 
 Every guard-hook fix that merged here was later found, by a hand mutation audit, to have changed lines the
