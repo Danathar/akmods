@@ -165,11 +165,13 @@ Writes and host safety:
 - **Secret files:** `jq`, `yq`, `shellcheck`, `actionlint` and `bats`, a shell
   run without `-c` (the pre-approved `bash -n`), and `git diff`, with an
   operand, an `--option=VALUE` value or a `<` stdin file that names a file that
-  can hold secrets: `.env` and `.env.*`, `.netrc`, `.git-credentials`, `*.key`,
-  `*.pem`, `*.priv`, `*.p12`, `*.pfx`, `*.jks`, SSH private keys and anything
-  under `.ssh/` but a public key, `gh/hosts.yml`, `.docker/config.json`,
-  `containers/auth.json` and git's `git/credentials` store. These programs quote or print lines of the files they
-  read (`bash -n` prints the line it cannot parse), so pointed at such a file
+  can hold secrets: `.env` and `.env.*`, `.netrc`, `.npmrc`,
+  `.git-credentials`, `*.key`, `*.pem`, `*.priv`, `*.p12`, `*.pfx`, `*.jks`, SSH
+  private keys and anything under `.ssh/` but a public key, `gh/hosts.yml`,
+  `.docker/config.json`, `containers/auth.json`, git's `git/credentials` store,
+  the AWS `.aws/credentials` file, kubectl's `.kube/config` and Google Cloud's
+  `gcloud/application_default_credentials.json`. These programs quote or print
+  lines of the files they read (`bash -n` prints the line it cannot parse), so pointed at such a file
   they would show a token or key with no prompt. Brace forms are read, and a
   wildcard that can match such a name (`.e*`, `*.key`) counts. Any git command
   is also refused with such a file as its stdin redirection

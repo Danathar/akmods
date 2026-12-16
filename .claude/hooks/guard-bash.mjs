@@ -167,10 +167,11 @@
 //       a shell run without -c (the pre-approved `bash -n`), and `git diff` with
 //       a path operand print lines of the files they read. Each is refused when
 //       an operand, an `--option=VALUE` value or a `<` stdin file names one that
-//       holds secrets: .env and .env.*, .netrc, .git-credentials, *.key, *.pem,
-//       *.priv, *.p12, *.pfx, *.jks, SSH private keys (id_rsa, id_dsa,
+//       holds secrets: .env and .env.*, .netrc, .npmrc, .git-credentials, *.key,
+//       *.pem, *.priv, *.p12, *.pfx, *.jks, SSH private keys (id_rsa, id_dsa,
 //       id_ecdsa, id_ed25519, anything under .ssh/ but *.pub), gh/hosts.yml,
-//       .docker/config.json, containers/auth.json and git/credentials. Brace
+//       .docker/config.json, containers/auth.json, git/credentials,
+//       .aws/credentials, .kube/config and gcloud/application_default_credentials.json. Brace
 //       forms are read, and a wildcard that can match such a name (`.e*`,
 //       `*.key`) counts. For jq and yq a bare word such as `.data.key` is a
 //       filter, not a file. Any git command is also refused with such a file
@@ -2071,20 +2072,21 @@ function checkFindExec(args, state, moved, left) {
 
 // File names that hold secrets: .env and .env.* (not .envrc), netrc files,
 // private keys by extension, and SSH private keys. A name ending `.pub` is public.
-const SECRET_NAME = /^(?:\.env(?:\..*)?|\.netrc|_netrc|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)(?:[-_.].*)?|.+\.(?:key|pem|priv|p12|pfx|jks))$/i;
+const SECRET_NAME = /^(?:\.env(?:\..*)?|\.netrc|_netrc|\.npmrc|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)(?:[-_.].*)?|.+\.(?:key|pem|priv|p12|pfx|jks))$/i;
 // Dotfiles that are secrets under any reading. Where a program takes a filter
 // (jq, yq), any other bare dot word, such as `.data.key`, is a path into the
 // document and not a file name.
-const SECRET_DOTFILE = /^\.(?:env(?:\..*)?|netrc)$/i;
+const SECRET_DOTFILE = /^\.(?:env(?:\..*)?|netrc|npmrc)$/i;
 // Credential files known by their folder: the GitHub CLI login, the container
 // registry logins, git's credential store in its XDG place (~/.config/git/credentials),
-// and anything under ~/.ssh other than a public key.
-const SECRET_PATH = /(?:^|\/)(?:gh\/hosts\.yml|\.docker\/config\.json|containers\/auth\.json|git\/credentials)$/;
+// the AWS access keys (~/.aws/credentials), kubectl's config (~/.kube/config), Google Cloud's
+// application default credentials, and anything under ~/.ssh other than a public key.
+const SECRET_PATH = /(?:^|\/)(?:gh\/hosts\.yml|\.docker\/config\.json|containers\/auth\.json|git\/credentials|\.aws\/credentials|\.kube\/config|gcloud\/application_default_credentials\.json)$/;
 const SSH_PATH = /(?:^|\/)\.ssh\/[^/]+$/;
 // File names a wildcard is matched against (`jq . *.key`, `shellcheck .e*`).
 // Folder-and-file samples a wildcard anywhere in the last segments is matched against, segment by segment.
-const SECRET_PATH_SAMPLES = ['gh/hosts.yml', '.docker/config.json', 'containers/auth.json', 'git/credentials', '.ssh/id_rsa', '.ssh/config', '.ssh/known_hosts', '.ssh/authorized_keys'];
-const SECRET_SAMPLES = ['.env', '.env.local', '.netrc', '.git-credentials', 'id_rsa', 'id_ed25519', 'server.pem', 'cosign.key', 'x.priv', 'x.p12'];
+const SECRET_PATH_SAMPLES = ['gh/hosts.yml', '.docker/config.json', 'containers/auth.json', 'git/credentials', '.aws/credentials', '.kube/config', 'gcloud/application_default_credentials.json', '.ssh/id_rsa', '.ssh/config', '.ssh/known_hosts', '.ssh/authorized_keys'];
+const SECRET_SAMPLES = ['.env', '.env.local', '.netrc', '.npmrc', '.git-credentials', 'id_rsa', 'id_ed25519', 'server.pem', 'cosign.key', 'x.priv', 'x.p12'];
 
 /** Whether `word`, one brace form of an argument, names (or as a wildcard may name) a file that holds secrets. */
 function namesSecretFile(word, filter = false) {
