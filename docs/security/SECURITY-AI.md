@@ -167,7 +167,7 @@ Writes and host safety:
   operand, an `--option=VALUE` value or a `<` stdin file that names a file that
   can hold secrets: `.env` and `.env.*`, `.netrc`, `.npmrc`,
   `.git-credentials`, `*.key`, `*.pem`, `*.priv`, `*.p12`, `*.pfx`, `*.jks`, SSH
-  private keys and anything under `.ssh/` but a public key, `gh/hosts.yml`,
+  private keys and anything under `.ssh/`, at any depth (`.ssh/keys/deploy`), but a public key, `gh/hosts.yml`,
   `.docker/config.json`, `containers/auth.json`, git's `git/credentials` store,
   the AWS `.aws/credentials` file, kubectl's `.kube/config` and Google Cloud's
   `gcloud/application_default_credentials.json`. These programs quote or print

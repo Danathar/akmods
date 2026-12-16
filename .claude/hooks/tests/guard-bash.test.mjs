@@ -1567,6 +1567,8 @@ const secretAllowed = [
     // a public key is public, and .envrc is not .env
     'shellcheck cosign.pub',
     'jq . ~/.ssh/id_rsa.pub',
+    'shellcheck ~/.ssh/keys/deploy.pub',
+    'jq . ~/.s*/keys/deploy.pub',
     'bash -n .envrc',
     // under -c the next word is $0, not a file the shell reads
     "bash -c 'echo hi' .env",
@@ -1590,6 +1592,7 @@ const secretBlocked = [
         '.env', 'sub/.env.local', '.netrc', 'tls/server.pem', 'keys/cosign.key', 'x.priv', 'x.p12', '~/.ssh/id_ed25519',
         '~/.ssh/id_rsa', '~/.ssh/config', '~/.config/gh/hosts.yml', '~/.docker/config.json', '~/.config/containers/auth.json',
         '$HOME/.config/containers/auth.json', '.e*', '*.key', '~/.ssh/id_*', '{README.md,.env}',
+        '~/.ssh/keys/github_deploy', '.ssh/work/deploy_key', '~/.ssh/keys/*',
     ].flatMap((name) => [
         [`jq -R . ${name}`, SECRET],
         [`jq -Rr . < ${name}`, SECRET],
@@ -1603,7 +1606,7 @@ const secretBlocked = [
         [`npx --yes bats@1.11.1 ${name}`, SECRET],
         [`npx --yes bats@1.11.1 tests/unit ${name}`, SECRET],
     ]),
-    ...['.env', '~/.ssh/id_rsa', 'cosign.key', '~/.config/gh/hosts.yml'].flatMap((name) => [
+    ...['.env', '~/.ssh/id_rsa', 'cosign.key', '~/.config/gh/hosts.yml', '.ssh/work/deploy_key'].flatMap((name) => [
         [`bash -n ${name}`, SECRET],
         [`sh -n ${name}`, SECRET],
         [`bash ${name}`, SECRET],
@@ -1635,6 +1638,15 @@ const secretBlocked = [
     ['git diff --stat HEAD -- .env.local', SECRET],
     ['git log --stdin <.env', SECRET],
     ['git log --stdin < ~/.ssh/id_rsa', SECRET],
+    // a private key in a folder under .ssh/, not only one directly in it
+    ['jq . ~/.ssh/keys/github_deploy', SECRET],
+    ['shellcheck ~/.ssh/keys/github_deploy', SECRET],
+    ['bash -n .ssh/work/deploy_key', SECRET],
+    ['git log --stdin < ~/.ssh/keys/github_deploy', SECRET],
+    // a wildcard on the .ssh folder name, with a subfolder below it
+    ['jq . ~/.s*/keys/github_deploy', SECRET],
+    ['jq . ~/.ss?/work/deploy_key', SECRET],
+    ['shellcheck ~/.[s]sh/keys/deploy', SECRET],
     // git's credential store, by name and in its XDG place, and a wildcard that can match either
     ['git log --stdin <~/.git-credentials', SECRET],
     ['git log --stdin <"$HOME/.git-credentials"', SECRET],

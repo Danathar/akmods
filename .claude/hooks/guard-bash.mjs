@@ -169,7 +169,7 @@
 //       an operand, an `--option=VALUE` value or a `<` stdin file names one that
 //       holds secrets: .env and .env.*, .netrc, .npmrc, .git-credentials, *.key,
 //       *.pem, *.priv, *.p12, *.pfx, *.jks, SSH private keys (id_rsa, id_dsa,
-//       id_ecdsa, id_ed25519, anything under .ssh/ but *.pub), gh/hosts.yml,
+//       id_ecdsa, id_ed25519, anything under .ssh/ at any depth but *.pub), gh/hosts.yml,
 //       .docker/config.json, containers/auth.json, git/credentials,
 //       .aws/credentials, .kube/config and gcloud/application_default_credentials.json. Brace
 //       forms are read, and a wildcard that can match such a name (`.e*`,
@@ -2080,9 +2080,10 @@ const SECRET_DOTFILE = /^\.(?:env(?:\..*)?|netrc|npmrc)$/i;
 // Credential files known by their folder: the GitHub CLI login, the container
 // registry logins, git's credential store in its XDG place (~/.config/git/credentials),
 // the AWS access keys (~/.aws/credentials), kubectl's config (~/.kube/config), Google Cloud's
-// application default credentials, and anything under ~/.ssh other than a public key.
+// application default credentials, and anything under ~/.ssh, at any depth (`~/.ssh/keys/deploy`),
+// other than a public key.
 const SECRET_PATH = /(?:^|\/)(?:gh\/hosts\.yml|\.docker\/config\.json|containers\/auth\.json|git\/credentials|\.aws\/credentials|\.kube\/config|gcloud\/application_default_credentials\.json)$/;
-const SSH_PATH = /(?:^|\/)\.ssh\/[^/]+$/;
+const SSH_PATH = /(?:^|\/)\.ssh\/(?:[^/]+\/)*[^/]+$/;
 // File names a wildcard is matched against (`jq . *.key`, `shellcheck .e*`).
 // Folder-and-file samples a wildcard anywhere in the last segments is matched against, segment by segment.
 const SECRET_PATH_SAMPLES = ['gh/hosts.yml', '.docker/config.json', 'containers/auth.json', 'git/credentials', '.aws/credentials', '.kube/config', 'gcloud/application_default_credentials.json', '.ssh/id_rsa', '.ssh/config', '.ssh/known_hosts', '.ssh/authorized_keys'];
@@ -2109,6 +2110,9 @@ function namesSecretFile(word, filter = false) {
             return parts.every((part, i) => (!part.startsWith('.') || tail[i].startsWith('.')) && globMatches(tail[i], part));
         });
         if (pathHit) return true;
+        // A wildcard that can match the `.ssh` folder, with the file at any depth below it (`~/.s*/keys/deploy`).
+        const sshHit = segs.slice(0, -1).some((seg) => seg.startsWith('.') && globMatches(seg, '.ssh'));
+        if (sshHit && !name.toLowerCase().endsWith('.pub')) return true;
     }
     if (/[*?[]/.test(name)) {
         // Bash does not let a leading wildcard match a leading dot.
