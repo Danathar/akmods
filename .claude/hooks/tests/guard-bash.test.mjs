@@ -1575,6 +1575,15 @@ const secretAllowed = [
     'git diff --stat HEAD -- build_files/common',
     'git log --oneline -5 -- fetch-kernel.sh',
     'git diff -- *.md',
+    // a descriptor copy, a write to an ordinary file, a group that holds no git, an
+    // exec that opens /dev/null, and a trap that runs an ordinary command
+    '{ git log -1; } 2>&1',
+    'git log -1 >out.txt',
+    '{ echo hi; } >out.txt; git log -1',
+    'coproc { git log -1; } 2>&1',
+    'exec </dev/null; git log --stdin',
+    "trap 'echo done' EXIT; git log -1",
+    "trap '' INT; git log -1",
 ];
 const secretBlocked = [
     ...[
@@ -1626,6 +1635,41 @@ const secretBlocked = [
     ['git diff --stat HEAD -- .env.local', SECRET],
     ['git log --stdin <.env', SECRET],
     ['git log --stdin < ~/.ssh/id_rsa', SECRET],
+    // git's credential store, by name and in its XDG place, and a wildcard that can match either
+    ['git log --stdin <~/.git-credentials', SECRET],
+    ['git log --stdin <"$HOME/.git-credentials"', SECRET],
+    ['git log --stdin <~/.config/git/credentials', SECRET],
+    ['git log --stdin <~/.git-cred*', SECRET],
+    ['git log --stdin <~/.config/g*/credentials', SECRET],
+    ['jq -R . ~/.git-credentials', SECRET],
+    // output redirected into a secret file, before or after the command
+    ['git diff HEAD >.env', SECRET],
+    ['>.env git diff HEAD', SECRET],
+    ['git log -1 >>~/.netrc', SECRET],
+    ['git diff HEAD >{a,.env}', SECRET],
+    [`git diff HEAD >x${'{a,b}'.repeat(12)}`, 'more brace forms'],
+    // a redirection written after a group applies to the git command inside it
+    ['{ git diff HEAD; } >.env', SECRET],
+    ['( git diff HEAD ) >.env', SECRET],
+    ['if true; then git diff HEAD; fi >.env', SECRET],
+    ['for i in 1; do git diff HEAD; done >.env', SECRET],
+    ['case x in x) git diff HEAD;; esac >.env', SECRET],
+    ['{ git log --stdin; } <.env', SECRET],
+    ['( git log --stdin ) <.env', SECRET],
+    ['if true; then git log --stdin; fi <.env', SECRET],
+    ['coproc git diff HEAD >.env', SECRET],
+    ['coproc { git diff HEAD; } >.env', SECRET],
+    ['coproc NAME { git diff HEAD; } >.env', SECRET],
+    ['coproc { git log --stdin; } <.env', SECRET],
+    ['{ git log -1; } <.env 2>&1', SECRET],
+    // exec leaves the file open as stdin (or a descriptor) for the commands after it
+    ['exec <.env; git log --stdin', SECRET],
+    ['exec 0<.env; git log --stdin', SECRET],
+    ['exec 3<.env; git log --stdin <&3', SECRET],
+    ['{ exec <.env; git log --stdin; }', SECRET],
+    ["eval 'exec <.env'; git log --stdin", SECRET],
+    ["trap 'exec <.env' DEBUG; git log --stdin", SECRET],
+    ["exec <.env; bash -c 'git log --stdin'", SECRET],
     // behind a wrapper, a later line or separator, a command substitution or a command string
     ['timeout 5 shellcheck .env', SECRET],
     ['timeout 5 git diff /dev/null ./.env', SECRET],
