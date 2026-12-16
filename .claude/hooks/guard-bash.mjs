@@ -2110,6 +2110,9 @@ function namesSecretFile(word, filter = false) {
             return parts.every((part, i) => (!part.startsWith('.') || tail[i].startsWith('.')) && globMatches(tail[i], part));
         });
         if (pathHit) return true;
+        // A wildcard that can match the `.ssh` folder, with the file at any depth below it (`~/.s*/keys/deploy`).
+        const sshHit = segs.slice(0, -1).some((seg) => seg.startsWith('.') && globMatches(seg, '.ssh'));
+        if (sshHit && !name.toLowerCase().endsWith('.pub')) return true;
     }
     if (/[*?[]/.test(name)) {
         // Bash does not let a leading wildcard match a leading dot.

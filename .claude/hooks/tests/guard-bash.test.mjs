@@ -1568,6 +1568,7 @@ const secretAllowed = [
     'shellcheck cosign.pub',
     'jq . ~/.ssh/id_rsa.pub',
     'shellcheck ~/.ssh/keys/deploy.pub',
+    'jq . ~/.s*/keys/deploy.pub',
     'bash -n .envrc',
     // under -c the next word is $0, not a file the shell reads
     "bash -c 'echo hi' .env",
@@ -1642,6 +1643,10 @@ const secretBlocked = [
     ['shellcheck ~/.ssh/keys/github_deploy', SECRET],
     ['bash -n .ssh/work/deploy_key', SECRET],
     ['git log --stdin < ~/.ssh/keys/github_deploy', SECRET],
+    // a wildcard on the .ssh folder name, with a subfolder below it
+    ['jq . ~/.s*/keys/github_deploy', SECRET],
+    ['jq . ~/.ss?/work/deploy_key', SECRET],
+    ['shellcheck ~/.[s]sh/keys/deploy', SECRET],
     // git's credential store, by name and in its XDG place, and a wildcard that can match either
     ['git log --stdin <~/.git-credentials', SECRET],
     ['git log --stdin <"$HOME/.git-credentials"', SECRET],
