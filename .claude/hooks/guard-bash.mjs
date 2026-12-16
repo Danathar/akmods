@@ -167,13 +167,19 @@
 //       a shell run without -c (the pre-approved `bash -n`), and `git diff` with
 //       a path operand print lines of the files they read. Each is refused when
 //       an operand, an `--option=VALUE` value or a `<` stdin file names one that
-//       holds secrets: .env and .env.*, .netrc, *.key, *.pem, *.priv, *.p12,
-//       *.pfx, *.jks, SSH private keys (id_rsa, id_dsa, id_ecdsa, id_ed25519,
-//       anything under .ssh/ but *.pub), gh/hosts.yml, .docker/config.json and
-//       containers/auth.json. Brace forms are read, and a wildcard that can
-//       match such a name (`.e*`, `*.key`) counts. For jq and yq a bare word
-//       such as `.data.key` is a filter, not a file. Any git command is also
-//       refused with such a file on stdin (`git log --stdin <.env`).
+//       holds secrets: .env and .env.*, .netrc, .git-credentials, *.key, *.pem,
+//       *.priv, *.p12, *.pfx, *.jks, SSH private keys (id_rsa, id_dsa,
+//       id_ecdsa, id_ed25519, anything under .ssh/ but *.pub), gh/hosts.yml,
+//       .docker/config.json, containers/auth.json and git/credentials. Brace
+//       forms are read, and a wildcard that can match such a name (`.e*`,
+//       `*.key`) counts. For jq and yq a bare word such as `.data.key` is a
+//       filter, not a file. Any git command is also refused with such a file
+//       on stdin (`git log --stdin <.env`) or as an output redirection target
+//       (`git diff HEAD >.env`). A redirection written after a group closer
+//       (`{ git log --stdin; } <.env`, `done >.env`, `coproc { ...; } <.env`)
+//       counts for every command in the line, and `exec <.env` (or `exec
+//       3<.env`) is refused, as is a `trap` action that does so, because it
+//       leaves the file on stdin for every later reader.
 //   Signing material
 //   K1  Writes (redirect, tee, cp, mv, install, ln, truncate, rsync, dd of=,
 //       openssl -out/-keyout (also -out=FILE), sed -i, curl -o/--output-dir,
@@ -2065,19 +2071,20 @@ function checkFindExec(args, state, moved, left) {
 
 // File names that hold secrets: .env and .env.* (not .envrc), netrc files,
 // private keys by extension, and SSH private keys. A name ending `.pub` is public.
-const SECRET_NAME = /^(?:\.env(?:\..*)?|\.netrc|_netrc|id_(?:rsa|dsa|ecdsa|ed25519)(?:[-_.].*)?|.+\.(?:key|pem|priv|p12|pfx|jks))$/i;
+const SECRET_NAME = /^(?:\.env(?:\..*)?|\.netrc|_netrc|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)(?:[-_.].*)?|.+\.(?:key|pem|priv|p12|pfx|jks))$/i;
 // Dotfiles that are secrets under any reading. Where a program takes a filter
 // (jq, yq), any other bare dot word, such as `.data.key`, is a path into the
 // document and not a file name.
 const SECRET_DOTFILE = /^\.(?:env(?:\..*)?|netrc)$/i;
 // Credential files known by their folder: the GitHub CLI login, the container
-// registry logins, and anything under ~/.ssh other than a public key.
-const SECRET_PATH = /(?:^|\/)(?:gh\/hosts\.yml|\.docker\/config\.json|containers\/auth\.json)$/;
+// registry logins, git's credential store in its XDG place (~/.config/git/credentials),
+// and anything under ~/.ssh other than a public key.
+const SECRET_PATH = /(?:^|\/)(?:gh\/hosts\.yml|\.docker\/config\.json|containers\/auth\.json|git\/credentials)$/;
 const SSH_PATH = /(?:^|\/)\.ssh\/[^/]+$/;
 // File names a wildcard is matched against (`jq . *.key`, `shellcheck .e*`).
 // Folder-and-file samples a wildcard anywhere in the last segments is matched against, segment by segment.
-const SECRET_PATH_SAMPLES = ['gh/hosts.yml', '.docker/config.json', 'containers/auth.json', '.ssh/id_rsa', '.ssh/config', '.ssh/known_hosts', '.ssh/authorized_keys'];
-const SECRET_SAMPLES = ['.env', '.env.local', '.netrc', 'id_rsa', 'id_ed25519', 'server.pem', 'cosign.key', 'x.priv', 'x.p12'];
+const SECRET_PATH_SAMPLES = ['gh/hosts.yml', '.docker/config.json', 'containers/auth.json', 'git/credentials', '.ssh/id_rsa', '.ssh/config', '.ssh/known_hosts', '.ssh/authorized_keys'];
+const SECRET_SAMPLES = ['.env', '.env.local', '.netrc', '.git-credentials', 'id_rsa', 'id_ed25519', 'server.pem', 'cosign.key', 'x.priv', 'x.p12'];
 
 /** Whether `word`, one brace form of an argument, names (or as a wildcard may name) a file that holds secrets. */
 function namesSecretFile(word, filter = false) {
@@ -2136,9 +2143,25 @@ function checkSecretRead(what, args, stdinFrom, filter = false) {
 }
 
 /** `git diff` prints any file it is given as a plain file when one operand is outside the tree, and `git log --stdin` reads a list from stdin. */
-function checkGitSecretRead(args, stdinFrom) {
+function checkGitSecretRead(args, stdinFrom, outs = []) {
     const sub = gitSubcommand(args);
-    return checkSecretRead(`git ${sub ?? ''}`.trim(), sub === 'diff' ? args : [], stdinFrom);
+    const what = `git ${sub ?? ''}`.trim();
+    const read = checkSecretRead(what, sub === 'diff' ? args : [], stdinFrom);
+    if (read) return read;
+    // `git diff HEAD >.env` overwrites the file with what git prints.
+    for (const out of outs) {
+        spend();
+        const forms = braceForms(out);
+        if (forms === null) return block(`Blocked: \`${what} >${out}\` has more brace forms than this hook reads.`);
+        if (forms.some((f) => namesSecretFile(f))) {
+            return block(
+                `Blocked: \`${what}\` writing into \`${out}\`, a file that can hold secrets (.env, .env.*, .netrc, private keys, ` +
+                    '~/.ssh, git credentials, the GitHub CLI or registry logins); the redirection would overwrite it. ' +
+                    'Write to another file.'
+            );
+        }
+    }
+    return null;
 }
 
 /** Index of the shell's leading `-c` option, or -1: a shell stops reading options at its first operand or `--`. */
@@ -2342,6 +2365,11 @@ function checkSegment(words, state) {
         // T6: bash's `exec -c` clears the environment just as `env -i` does.
         // The options are already one letter each (`exec -cl` is `-c -l`).
         if (cmd === 'exec') {
+            // `exec <.env` and `exec 3<.env` keep the file open as stdin (or a
+            // descriptor) for every later reader in the shell, so it is refused
+            // here whether or not a command follows.
+            const open = checkSecretRead('exec', [], stdinFrom);
+            if (open) return open;
             for (let k = 1; k < w.length && w[k].startsWith('-') && w[k] !== '--'; k++) {
                 if (w[k] === '-a') k++;
                 else if (w[k] === '-c') state = Object.assign(Object.create(state), { envCleared: true });
@@ -2542,7 +2570,7 @@ function checkSegment(words, state) {
         const dir = gitChdirLeaves(args, moved);
         if (dir !== null) return refuseLeftCheckout(`git -C ${dir}`);
         // S1: `git diff /dev/null .env` and `git log --stdin <.env` print the file.
-        return checkGitSecretRead(args, stdinFrom);
+        return checkGitSecretRead(args, stdinFrom, words.outs);
     }
     if (cmd === 'node' || cmd === 'nodejs') {
         const r = checkNode(cmd, args, { ...(state.exportedEnv ?? {}), ...inlineEnv });
@@ -2633,6 +2661,11 @@ function checkSegment(words, state) {
         return null;
     }
     if (cmd === 'eval') return checkCommand(args.join(' '), nested());
+    // `trap 'exec <.env' DEBUG` runs its action as a command line later.
+    if (cmd === 'trap') {
+        const action = args.find((a) => !a.startsWith('-'));
+        return action ? checkCommand(action, nested()) : null;
+    }
     if (DNF.has(cmd)) return checkDnf(cmd, args);
     if (cmd === 'rpm') return checkRpm(args);
     if (cmd === 'rpm-ostree' || cmd === 'bootc' || cmd === 'pkcon') return checkImageTool(cmd, args);
@@ -2706,11 +2739,36 @@ export function checkCommand(command, state = {}) {
         const r = checkCommand(sub, state);
         if (r) return r;
     }
+    spreadGroupRedirects(segments);
     for (const words of segments) {
         const r = checkSegment(words, state);
         if (r) return r;
     }
     return null;
+}
+
+// Words that only close a group: `{ ...; }`, `if ...; fi`, `for ...; done`, `case ...; esac`.
+// The `)` of a subshell already ends its segment and leaves no word.
+const GROUP_CLOSERS = new Set(['}', 'fi', 'done', 'esac']);
+
+/**
+ * A redirection written after a group closer (`{ git log --stdin; } <.env`,
+ * `( git diff HEAD ) >.env`, `done >.env`, `coproc { ...; } <.env`) applies to
+ * every command in the group, but the reader hangs it on the closer's own
+ * segment. Give it to every earlier segment in the line as well: where the
+ * group began is not tracked, and reading more commands than the shell would
+ * can only refuse more.
+ */
+function spreadGroupRedirects(segments) {
+    segments.forEach((closer, at) => {
+        if (!closer.every((w) => GROUP_CLOSERS.has(w))) return;
+        const outs = closer.outs ?? [];
+        if (closer.stdinFrom === undefined && !outs.length) return;
+        for (const inner of segments.slice(0, at)) {
+            if (closer.stdinFrom !== undefined && inner.stdinFrom === undefined) inner.stdinFrom = closer.stdinFrom;
+            if (outs.length) inner.outs = [...(inner.outs ?? []), ...outs];
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
