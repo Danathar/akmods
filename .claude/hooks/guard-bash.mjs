@@ -1836,10 +1836,10 @@ function checkNpx(args, moved = false, stdinFrom = undefined) {
  * would put real signing material on disk, or recreate the 1-byte-key failure
  * documented in FORK-PATCHES.md.
  */
-function checkWriteTarget(path, cwdInCerts = false) {
+function checkWriteTarget(path, cwdInCerts = false, cwdMoved = false) {
     let p = String(path);
     if (p === '' || p.startsWith('/dev/')) return null;
-    const guarded = guardedFileWrite(p);
+    const guarded = guardedFileWrite(p, cwdMoved);
     if (guarded) return guarded;
     // `cd certs/production && cp /tmp/x KSIGN.der` writes under certs/ too.
     if (cwdInCerts && !p.startsWith('/') && !p.startsWith('~')) p = `certs/${p}`;
@@ -1889,11 +1889,15 @@ function segmentMayBe(segment, name) {
  * written; a settings file is refused wherever it is, since the one in the
  * home folder holds rules too.
  */
-function guardedFileWrite(path) {
+function guardedFileWrite(path, cwdMoved = false) {
     const segs = normalize(path).split('/');
     const name = segs[segs.length - 1];
     const folder = segs[segs.length - 2];
-    if (folder !== undefined && segmentMayBe(folder, '.claude') && AGENT_SETTINGS.some((n) => segmentMayBe(name, n))) {
+    // Once the line has changed directory (`cd .claude && ... >settings.json`), a relative
+    // path may name the file inside .claude whatever folder it spells.
+    const relativeMoved = cwdMoved && !path.startsWith('/') && !path.startsWith('~');
+    const inClaude = folder !== undefined && segmentMayBe(folder, '.claude');
+    if ((inClaude || relativeMoved) && AGENT_SETTINGS.some((n) => segmentMayBe(name, n))) {
         return block(
             `Blocked: writing "${path}" would replace the agent settings that hold the permission rules and register this ` +
                 'hook, so later commands would meet other rules or no hook. Change .claude/settings.json in a pull ' +
@@ -1941,6 +1945,8 @@ function checkOutsideRead(what, args, stdinFrom, moved, left) {
     for (const a of args) {
         if (a.startsWith('-')) {
             if (a.startsWith('--') && a.includes('=')) words.push(a.slice(a.indexOf('=') + 1));
+            // shellcheck -P/tmp, or -xaP/tmp in a bundle: the source path attached to the flag.
+            else if (/^-[a-zA-Z]*P./.test(a) && !a.startsWith('--')) words.push(/^-[a-zA-Z]*?P(.+)$/.exec(a)[1]);
         } else words.push(a);
     }
     if (stdinFrom !== undefined) words.push(stdinFrom);
@@ -1993,7 +1999,7 @@ function optionValues(args, flags, short = false) {
  * unzip -d). curl -O, wget, tar -x and unzip with no destination write into
  * the current directory, so `.` is their target.
  */
-function checkWriteCommand(cmd, args, cwdInCerts = false) {
+function checkWriteCommand(cmd, args, cwdInCerts = false, cwdMoved = false) {
     const plain = args.filter((a) => !a.startsWith('-'));
     let targets = [];
     if (cmd === 'tee' || cmd === 'truncate') targets = plain;
@@ -2042,7 +2048,7 @@ function checkWriteCommand(cmd, args, cwdInCerts = false) {
     } else if (cmd === 'dd') targets = args.filter((a) => a.startsWith('of=')).map((a) => a.slice(3));
     else if (cmd === 'openssl') targets = optionValues(args, ['-out', '-keyout']);
     for (const t of targets) {
-        const r = checkWriteTarget(t, cwdInCerts);
+        const r = checkWriteTarget(t, cwdInCerts, cwdMoved);
         if (r) return r;
     }
     return null;
@@ -2383,7 +2389,7 @@ function checkUnlistedProgram(w, inlineEnv, state) {
 function checkSegment(words, state) {
     spend();
     for (const out of words.outs ?? []) {
-        const r = checkWriteTarget(out, state.cwdInCerts);
+        const r = checkWriteTarget(out, state.cwdInCerts, Boolean(state.cwdMoved));
         if (r) return r;
     }
     const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
@@ -2647,7 +2653,7 @@ function checkSegment(words, state) {
     }
     // K1: before the gh, git and node rules, which return early.
     const writeBlock =
-        checkWriteCommand(cmd, args, state.cwdInCerts) ??
+        checkWriteCommand(cmd, args, state.cwdInCerts, moved || Boolean(state.cwdMoved)) ??
         checkCertsOperands(cmd, args, state.cwdInCerts) ??
         (xargsFed ? checkXargsCerts(cmd, args, words, state.cwdInCerts) : null);
     if (writeBlock) return writeBlock;

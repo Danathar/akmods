@@ -1738,6 +1738,9 @@ const outsideBlocked = [
     ]),
     ['shellcheck --rcfile=/tmp/x fetch-kernel.sh', OUTSIDE],
     ['shellcheck -P /tmp fetch-kernel.sh', OUTSIDE],
+    ['shellcheck -P/tmp fetch-kernel.sh', OUTSIDE],
+    ['shellcheck -x -a -P/tmp fetch-kernel.sh', OUTSIDE],
+    ['shellcheck -xP/tmp fetch-kernel.sh', OUTSIDE],
     ['bash --rcfile /tmp/x -n fetch-kernel.sh', OUTSIDE],
     ['timeout 60 shellcheck /tmp/x', OUTSIDE],
     // after a directory change no relative path is known to stay inside
@@ -1779,6 +1782,10 @@ const protectedBlocked = [
     ['git log -1 >.claude/settings.js?n', SETTINGS],
     ['git log -1 >~/.claude/settings.json', SETTINGS],
     ['cp /tmp/x .claude/settings.json', SETTINGS],
+    ['cd .claude && git log -1 >settings.json', SETTINGS],
+    ['cd .claude && git log -1 >settings.local.json', SETTINGS],
+    ['cd .claude && cp /tmp/x settings.json', SETTINGS],
+    ['cd .claude; git log -1 | tee settings.json', SETTINGS],
     ['git show HEAD:.claude/settings.json | tee .claude/settings.json', SETTINGS],
 ];
 
