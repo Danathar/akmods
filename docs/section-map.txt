@@ -192,6 +192,8 @@
   prose: unchecked: the pinned key file, the fingerprint list in build-kmod-zfs.sh and how to refresh them
 ### Pinning the coreos-stable kernel
   prose: unchecked: the Justfile coreos_stable_kernel_pin value and how get-kernel-version applies it
+### CoreOS kernel floor
+  prose: unchecked: the Justfile coreos_kernel_floor value and how get-kernel-version applies it
 ## Usage
   prose: narrative: how a consumer copies the kmods into an image
 ## Verification
