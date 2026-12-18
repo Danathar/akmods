@@ -1739,6 +1739,11 @@ const outsideBlocked = [
     ['shellcheck --rcfile=/tmp/x fetch-kernel.sh', OUTSIDE],
     ['shellcheck -P /tmp fetch-kernel.sh', OUTSIDE],
     ['shellcheck -P/tmp fetch-kernel.sh', OUTSIDE],
+    ['shellcheck -P lib:/tmp -x fetch-kernel.sh', OUTSIDE],
+    ['shellcheck -P /tmp:lib -x fetch-kernel.sh', OUTSIDE],
+    ['shellcheck --source-path=lib:/tmp -x fetch-kernel.sh', OUTSIDE],
+    ['shellcheck --source-path lib:/tmp -x fetch-kernel.sh', OUTSIDE],
+    ['shellcheck -xP lib:/tmp fetch-kernel.sh', OUTSIDE],
     ['shellcheck -x -a -P/tmp fetch-kernel.sh', OUTSIDE],
     ['shellcheck -xP/tmp fetch-kernel.sh', OUTSIDE],
     ['bash --rcfile /tmp/x -n fetch-kernel.sh', OUTSIDE],
@@ -1759,6 +1764,12 @@ const protectedAllowed = [
     'jq . .claude/settings.json',
     'git log -1 >/tmp/settings.json',
     'git log -1 >.claude/notes.json',
+    'cd .claude && git log -1 >/tmp/settings.json',
+    'git log -1 >docs/settings.json',
+    'cp /tmp/x .claude/',
+    'cp /tmp/notes.txt .claude/',
+    'git log -1 >/tmp/nonexistent-dir/cosign.pub',
+    'shellcheck -P lib:build_files -x fetch-kernel.sh',
 ];
 const protectedBlocked = [
     ['git diff HEAD >cosign.pub', PUBKEY],
@@ -1787,6 +1798,15 @@ const protectedBlocked = [
     ['cd .claude && cp /tmp/x settings.json', SETTINGS],
     ['cd .claude; git log -1 | tee settings.json', SETTINGS],
     ['git show HEAD:.claude/settings.json | tee .claude/settings.json', SETTINGS],
+    ['git diff HEAD > /proc/self/cwd/cosign.pub', PUBKEY],
+    ['git diff HEAD >/dev/fd/../../self/cwd/cosign.pub', PUBKEY],
+    ['git diff HEAD 1<>cosign.pub', PUBKEY],
+    ['git diff HEAD <>.claude/settings.json', SETTINGS],
+    ['git diff HEAD 1<>certs/private_key.priv', 'would put real signing material'],
+    ['cp /tmp/settings.json .claude/', SETTINGS],
+    ['cp -t .claude /tmp/settings.json', SETTINGS],
+    ['mv /tmp/settings.local.json .claude/', SETTINGS],
+    ['cp /tmp/cosign.pub ./', PUBKEY],
 ];
 
 for (const command of [...allowed, ...secretAllowed, ...outsideAllowed, ...protectedAllowed]) {

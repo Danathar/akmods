@@ -253,7 +253,7 @@
 // holds this repository's rules (the list above), its messages and the hook's
 // entry point, and imports the reader.
 
-import { basename, normalize, relative, resolve } from 'node:path';
+import { basename, dirname, normalize, relative, resolve } from 'node:path';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
@@ -1838,7 +1838,10 @@ function checkNpx(args, moved = false, stdinFrom = undefined) {
  */
 function checkWriteTarget(path, cwdInCerts = false, cwdMoved = false) {
     let p = String(path);
-    if (p === '' || p.startsWith('/dev/')) return null;
+    // /dev/null, /dev/stdout: but `/dev/fd/../../self/cwd/x` climbs out through the /dev/fd link.
+    if (p === '' || (p.startsWith('/dev/') && !p.split('/').includes('..'))) {
+        return null;
+    }
     const guarded = guardedFileWrite(p, cwdMoved);
     if (guarded) return guarded;
     // `cd certs/production && cp /tmp/x KSIGN.der` writes under certs/ too.
@@ -1865,6 +1868,24 @@ function checkoutRoots() {
 function absoluteInCheckout(path) {
     const p = normalize(path);
     return checkoutRoots().some((root) => p === root || p.startsWith(`${root}/`));
+}
+
+/**
+ * Whether `path` is an absolute path that surely names a file outside the
+ * checkout. Reading it without following links is not enough: /proc/self/cwd
+ * and /dev/fd are links back into the checkout, and `..` after a link climbs
+ * from the link's target. So a `..` segment, /proc and /dev/fd are never
+ * plainly outside, and the folder holding the file is resolved when it exists.
+ */
+function plainlyOutsideCheckout(path) {
+    if (!path.startsWith('/')) return false;
+    if (path.split('/').includes('..') || /^\/(?:proc|dev)(?:\/|$)/.test(normalize(path))) return false;
+    if (absoluteInCheckout(path)) return false;
+    try {
+        return !absoluteInCheckout(`${realpathSync(dirname(path))}/${basename(path)}`);
+    } catch {
+        return true; // the folder does not exist, so no link in it leads anywhere
+    }
 }
 
 // The file .claude/settings.json and its local twin hold the permission rules
@@ -1904,7 +1925,7 @@ function guardedFileWrite(path, cwdMoved = false) {
                 'request a human reviews.'
         );
     }
-    if (segmentMayBe(name, 'cosign.pub') && !(path.startsWith('/') && !absoluteInCheckout(path))) {
+    if (segmentMayBe(name, 'cosign.pub') && !plainlyOutsideCheckout(path)) {
         return block(
             `Blocked: writing "${path}" would replace cosign.pub, the public key users verify signed images against. ` +
                 'Print the output to stdout instead, and change cosign.pub in a pull request a human reviews.'
@@ -1942,12 +1963,16 @@ function mayReadOutside(word, moved, left) {
 /** S1: refuse a shellcheck or `bash -n` operand, `--option=VALUE` value or stdin file that may lie outside the checkout. */
 function checkOutsideRead(what, args, stdinFrom, moved, left) {
     const words = [];
+    // shellcheck reads the value of -P / --source-path as a list of paths split at ':'.
+    const pathList = (value, isList) => (isList ? value.split(':') : [value]);
+    let sourcePathValue = false;
     for (const a of args) {
         if (a.startsWith('-')) {
-            if (a.startsWith('--') && a.includes('=')) words.push(a.slice(a.indexOf('=') + 1));
+            if (a.startsWith('--') && a.includes('=')) words.push(...pathList(a.slice(a.indexOf('=') + 1), a.startsWith('--source-path=')));
             // shellcheck -P/tmp, or -xaP/tmp in a bundle: the source path attached to the flag.
-            else if (/^-[a-zA-Z]*P./.test(a) && !a.startsWith('--')) words.push(/^-[a-zA-Z]*?P(.+)$/.exec(a)[1]);
-        } else words.push(a);
+            else if (/^-[a-zA-Z]*P./.test(a) && !a.startsWith('--')) words.push(...pathList(/^-[a-zA-Z]*?P(.+)$/.exec(a)[1], true));
+        } else words.push(...pathList(a, sourcePathValue));
+        sourcePathValue = a === '--source-path' || (!a.startsWith('--') && /^-[a-zA-Z]*P$/.test(a));
     }
     if (stdinFrom !== undefined) words.push(stdinFrom);
     for (const word of words) {
@@ -2041,10 +2066,20 @@ function checkWriteCommand(cmd, args, cwdInCerts = false, cwdMoved = false) {
         }
     } else if (['cp', 'mv', 'install', 'ln'].includes(cmd)) {
         targets = plain.slice(-1);
+        let sources = plain.slice(0, -1);
         args.forEach((a, n) => {
             if (a === '-t' || a === '--target-directory') targets.push(args[n + 1] ?? '');
             else if (a.startsWith('--target-directory=')) targets.push(a.slice(19));
         });
+        // With -t every operand is a source (and the value after -t is read as one here).
+        if (targets.length > 1) sources = plain;
+        // A directory target receives each source under its own name: `cp /tmp/x settings.json .claude/`.
+        for (const t of targets) {
+            for (const src of sources) {
+                const r = src === t || src === '' ? null : guardedFileWrite(`${t.replace(/\/+$/, '')}/${basename(src)}`, cwdMoved);
+                if (r) return r;
+            }
+        }
     } else if (cmd === 'dd') targets = args.filter((a) => a.startsWith('of=')).map((a) => a.slice(3));
     else if (cmd === 'openssl') targets = optionValues(args, ['-out', '-keyout']);
     for (const t of targets) {
@@ -2867,6 +2902,12 @@ export function checkCommand(command, state = {}) {
     if (moves.length) state.cwdMoved = true;
     // K1: a directory change into certs/ makes every relative write target in the line one under certs/.
     if (segments.some((s) => changesDirectory(s) && s.some((x) => /(^|\/)certs(\/|$)/.test(x)))) state.cwdInCerts = true;
+    // K1: `1<>file` opens the file for writing too, but the reader (a pinned shared copy) files it
+    // as an input. Read the targets off the text; a `<>` inside quotes refuses more, never less.
+    for (const m of command.matchAll(/<>\s*(?:"([^"]*)"|'([^']*)'|([^\s;&|()<>]+))/g)) {
+        const r = checkWriteTarget(m[1] ?? m[2] ?? m[3], Boolean(state.cwdInCerts), Boolean(state.cwdMoved));
+        if (r) return r;
+    }
     for (const name of arithmeticNames(command)) {
         const r = checkAssigned(name, `(( ${name} ))`);
         if (r) return r;
