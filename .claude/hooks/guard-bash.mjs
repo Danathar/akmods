@@ -181,6 +181,13 @@
 //       counts for every command in the line, and `exec <.env` (or `exec
 //       3<.env`) is refused, as is a `trap` action that does so, because it
 //       leaves the file on stdin for every later reader.
+//       shellcheck and `bash -n` (sh -n, ...) also read only files inside the
+//       checkout, since no list of names covers every token file in a home
+//       folder (`~/.pypirc`): an operand, `--option=VALUE` value or `<` stdin
+//       file starting with `~` or holding `$` or a backtick, an absolute path
+//       outside the checkout, a relative one that climbs out with `..` (or a
+//       wildcard that matches `..`), and any relative one once the line or
+//       session has left the checkout (any with `..` once it has moved) is refused.
 //   Signing material
 //   K1  Writes (redirect, tee, cp, mv, install, ln, truncate, rsync, dd of=,
 //       openssl -out/-keyout (also -out=FILE), sed -i, curl -o/--output-dir,
@@ -200,6 +207,12 @@
 //       `git checkout evil -- certs/production/KSIGN.der`, `patch certs/x`,
 //       `bsdtar -xf a -C certs/production` and `rm -r certs` are refused
 //       without being listed (#294).
+//       The checkout's cosign.pub (the key users verify signed images against)
+//       and .claude/settings.json or settings.local.json in any folder (the
+//       permission rules and this hook's registration) are refused as write
+//       targets the same way, a redirection included (`git diff HEAD >cosign.pub`,
+//       `>>.claude/settings.json`, a wildcard that can match either name); a
+//       cosign.pub at an absolute path outside the checkout is only a copy.
 //       Behind xargs the names arrive on stdin, so a command that is not on
 //       that read-only list is refused when its input can name certs/: the
 //       session is under certs/, or a segment piped into it, a here-string or
@@ -240,7 +253,7 @@
 // holds this repository's rules (the list above), its messages and the hook's
 // entry point, and imports the reader.
 
-import { basename, relative, resolve } from 'node:path';
+import { basename, dirname, normalize, relative, resolve } from 'node:path';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
@@ -1823,9 +1836,14 @@ function checkNpx(args, moved = false, stdinFrom = undefined) {
  * would put real signing material on disk, or recreate the 1-byte-key failure
  * documented in FORK-PATCHES.md.
  */
-function checkWriteTarget(path, cwdInCerts = false) {
+function checkWriteTarget(path, cwdInCerts = false, cwdMoved = false) {
     let p = String(path);
-    if (p === '' || p.startsWith('/dev/')) return null;
+    // /dev/null, /dev/stdout: but `/dev/fd/../../self/cwd/x` climbs out through the /dev/fd link.
+    if (p === '' || (p.startsWith('/dev/') && !p.split('/').includes('..'))) {
+        return null;
+    }
+    const guarded = guardedFileWrite(p, cwdMoved);
+    if (guarded) return guarded;
     // `cd certs/production && cp /tmp/x KSIGN.der` writes under certs/ too.
     if (cwdInCerts && !p.startsWith('/') && !p.startsWith('~')) p = `certs/${p}`;
     const name = basename(p);
@@ -1837,6 +1855,137 @@ function checkWriteTarget(path, cwdInCerts = false) {
             '.priv/.key/.pem file). Signing keys come from repository secrets in CI; an empty or partial key written to ' +
             'certs/private_key.priv defeats the build\'s test-key fallback.'
     );
+}
+
+// The checkout's own root, with and without links resolved (`/home` may be a
+// link to `/var/home`). The hook file lies inside it, so it exists; should
+// resolving it throw anyway, main() refuses (fail closed).
+function checkoutRoots() {
+    return [resolve(ROOT), realpathSync(ROOT)];
+}
+
+/** Whether absolute `path`, read without following links, is the checkout or inside it. */
+function absoluteInCheckout(path) {
+    const p = normalize(path);
+    return checkoutRoots().some((root) => p === root || p.startsWith(`${root}/`));
+}
+
+/**
+ * Whether `path` is an absolute path that surely names a file outside the
+ * checkout. Reading it without following links is not enough: /proc/self/cwd
+ * and /dev/fd are links back into the checkout, and `..` after a link climbs
+ * from the link's target. So a `..` segment, /proc and /dev/fd are never
+ * plainly outside, and the folder holding the file is resolved when it exists.
+ */
+function plainlyOutsideCheckout(path) {
+    if (!path.startsWith('/')) return false;
+    if (path.split('/').includes('..') || /^\/(?:proc|dev)(?:\/|$)/.test(normalize(path))) return false;
+    if (absoluteInCheckout(path)) return false;
+    try {
+        return !absoluteInCheckout(`${realpathSync(dirname(path))}/${basename(path)}`);
+    } catch {
+        return true; // the folder does not exist, so no link in it leads anywhere
+    }
+}
+
+// The file .claude/settings.json and its local twin hold the permission rules
+// and register this hook; ~/.claude/settings.json does the same for every
+// project on the machine.
+const AGENT_SETTINGS = ['settings.json', 'settings.local.json'];
+
+/** Whether one path segment is, or as a wildcard may match, `name`. Bash matches a leading dot only when it is written. */
+function segmentMayBe(segment, name) {
+    if (segment === name) return true;
+    if (!/[*?[]/.test(segment)) return false;
+    return (!name.startsWith('.') || segment.startsWith('.')) && globMatches(segment, name);
+}
+
+/**
+ * K1: the checkout's cosign.pub is the public key users verify signed images
+ * against, and the agent settings file holds the permission rules and
+ * registers this hook. A redirection (`git diff HEAD >cosign.pub`,
+ * `git log -1 >>.claude/settings.json`) or any other write replaces them with
+ * no prompt under a pre-approved read command. A cosign.pub that is plainly
+ * outside the checkout (`cp cosign.pub /tmp/cosign.pub`) is a copy and may be
+ * written; a settings file is refused wherever it is, since the one in the
+ * home folder holds rules too.
+ */
+function guardedFileWrite(path, cwdMoved = false) {
+    const segs = normalize(path).split('/');
+    const name = segs[segs.length - 1];
+    const folder = segs[segs.length - 2];
+    // Once the line has changed directory (`cd .claude && ... >settings.json`), a relative
+    // path may name the file inside .claude whatever folder it spells.
+    const relativeMoved = cwdMoved && !path.startsWith('/') && !path.startsWith('~');
+    const inClaude = folder !== undefined && segmentMayBe(folder, '.claude');
+    if ((inClaude || relativeMoved) && AGENT_SETTINGS.some((n) => segmentMayBe(name, n))) {
+        return block(
+            `Blocked: writing "${path}" would replace the agent settings that hold the permission rules and register this ` +
+                'hook, so later commands would meet other rules or no hook. Change .claude/settings.json in a pull ' +
+                'request a human reviews.'
+        );
+    }
+    if (segmentMayBe(name, 'cosign.pub') && !plainlyOutsideCheckout(path)) {
+        return block(
+            `Blocked: writing "${path}" would replace cosign.pub, the public key users verify signed images against. ` +
+                'Print the output to stdout instead, and change cosign.pub in a pull request a human reviews.'
+        );
+    }
+    return null;
+}
+
+/**
+ * S1: whether `word`, read as a file shellcheck or `bash -n` opens, may lie
+ * outside the checkout. Both print lines of the file they read, and no list
+ * of secret names covers every file in a home folder (`~/.pypirc`), so a
+ * file there is refused by where it is. A word starting with `~`, or holding
+ * `$` or a backtick, can expand to any folder; an absolute path must lie
+ * inside the checkout; a relative one may not climb out with `..` (or a
+ * wildcard that matches `..`), and once the session has left the checkout,
+ * or the line has moved it, no relative path is known to stay inside.
+ */
+function mayReadOutside(word, moved, left) {
+    const forms = braceForms(word);
+    // More brace forms than the reader expands: not known to stay inside.
+    return forms === null || forms.some((form) => {
+        if (form.startsWith('~') || /[$`]/.test(form)) return true;
+        const segs = form.split('/');
+        if (segs.some((s) => s !== '..' && segmentMayBe(s, '..'))) return true;
+        if (form.startsWith('/')) return !absoluteInCheckout(form);
+        if (left) return true;
+        if (!segs.includes('..')) return false;
+        if (moved) return true;
+        const p = normalize(form);
+        return p === '..' || p.startsWith('../');
+    });
+}
+
+/** S1: refuse a shellcheck or `bash -n` operand, `--option=VALUE` value or stdin file that may lie outside the checkout. */
+function checkOutsideRead(what, args, stdinFrom, moved, left) {
+    const words = [];
+    // shellcheck reads the value of -P / --source-path as a list of paths split at ':'.
+    const pathList = (value, isList) => (isList ? value.split(':') : [value]);
+    let sourcePathValue = false;
+    for (const a of args) {
+        if (a.startsWith('-')) {
+            if (a.startsWith('--') && a.includes('=')) words.push(...pathList(a.slice(a.indexOf('=') + 1), a.startsWith('--source-path=')));
+            // shellcheck -P/tmp, or -xaP/tmp in a bundle: the source path attached to the flag.
+            else if (/^-[a-zA-Z]*P./.test(a) && !a.startsWith('--')) words.push(...pathList(/^-[a-zA-Z]*?P(.+)$/.exec(a)[1], true));
+        } else words.push(...pathList(a, sourcePathValue));
+        sourcePathValue = a === '--source-path' || (!a.startsWith('--') && /^-[a-zA-Z]*P$/.test(a));
+    }
+    if (stdinFrom !== undefined) words.push(stdinFrom);
+    for (const word of words) {
+        spend();
+        if (mayReadOutside(word, moved, left)) {
+            return block(
+                `Blocked: \`${what}\` reading \`${word}\`, a file that may lie outside this checkout; ${what} prints ` +
+                    'lines of the files it reads, it is pre-approved, so nothing would ask first, and files in the home ' +
+                    'folder can hold tokens no list of secret names covers (~/.pypirc). Name files inside the checkout.'
+            );
+        }
+    }
+    return null;
 }
 
 /** The operands of `args` that are not options or the values of `valueFlags`. */
@@ -1875,7 +2024,7 @@ function optionValues(args, flags, short = false) {
  * unzip -d). curl -O, wget, tar -x and unzip with no destination write into
  * the current directory, so `.` is their target.
  */
-function checkWriteCommand(cmd, args, cwdInCerts = false) {
+function checkWriteCommand(cmd, args, cwdInCerts = false, cwdMoved = false) {
     const plain = args.filter((a) => !a.startsWith('-'));
     let targets = [];
     if (cmd === 'tee' || cmd === 'truncate') targets = plain;
@@ -1917,14 +2066,24 @@ function checkWriteCommand(cmd, args, cwdInCerts = false) {
         }
     } else if (['cp', 'mv', 'install', 'ln'].includes(cmd)) {
         targets = plain.slice(-1);
+        let sources = plain.slice(0, -1);
         args.forEach((a, n) => {
             if (a === '-t' || a === '--target-directory') targets.push(args[n + 1] ?? '');
             else if (a.startsWith('--target-directory=')) targets.push(a.slice(19));
         });
+        // With -t every operand is a source (and the value after -t is read as one here).
+        if (targets.length > 1) sources = plain;
+        // A directory target receives each source under its own name: `cp /tmp/x settings.json .claude/`.
+        for (const t of targets) {
+            for (const src of sources) {
+                const r = src === t || src === '' ? null : guardedFileWrite(`${t.replace(/\/+$/, '')}/${basename(src)}`, cwdMoved);
+                if (r) return r;
+            }
+        }
     } else if (cmd === 'dd') targets = args.filter((a) => a.startsWith('of=')).map((a) => a.slice(3));
     else if (cmd === 'openssl') targets = optionValues(args, ['-out', '-keyout']);
     for (const t of targets) {
-        const r = checkWriteTarget(t, cwdInCerts);
+        const r = checkWriteTarget(t, cwdInCerts, cwdMoved);
         if (r) return r;
     }
     return null;
@@ -2265,7 +2424,7 @@ function checkUnlistedProgram(w, inlineEnv, state) {
 function checkSegment(words, state) {
     spend();
     for (const out of words.outs ?? []) {
-        const r = checkWriteTarget(out, state.cwdInCerts);
+        const r = checkWriteTarget(out, state.cwdInCerts, Boolean(state.cwdMoved));
         if (r) return r;
     }
     const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
@@ -2529,7 +2688,7 @@ function checkSegment(words, state) {
     }
     // K1: before the gh, git and node rules, which return early.
     const writeBlock =
-        checkWriteCommand(cmd, args, state.cwdInCerts) ??
+        checkWriteCommand(cmd, args, state.cwdInCerts, moved || Boolean(state.cwdMoved)) ??
         checkCertsOperands(cmd, args, state.cwdInCerts) ??
         (xargsFed ? checkXargsCerts(cmd, args, words, state.cwdInCerts) : null);
     if (writeBlock) return writeBlock;
@@ -2633,6 +2792,12 @@ function checkSegment(words, state) {
         if (secret) return secret;
         // `bash -n file` only parses the file; any other shell invocation runs it.
         const syntaxOnly = args.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a));
+        // S1: the pre-approved `bash -n` prints each line it cannot parse, so
+        // it reads only files inside the checkout (`bash -n ~/.pypirc`, `bash -n <../x`).
+        if (syntaxOnly) {
+            const outside = checkOutsideRead(`${cmd} -n`, args, stdinFrom, moved || state.cwdMoved, left || state.cwdLeft);
+            if (outside) return outside;
+        }
         const target = args.find(isHostScript);
         if (!syntaxOnly && target !== undefined) return blockHostScript(`\`${cmd} ${target}\``);
         // No script operand: the shell reads its program from stdin
@@ -2704,6 +2869,14 @@ function checkSegment(words, state) {
     if (cmd === 'yq') return checkYq(args) ?? printsFiles(true);
     if (cmd === 'bats') return checkBats(args) ?? printsFiles() ?? (moved ? refuseMovedCwd('bats') : null);
     if (cmd === 'npx') return checkNpx(args, moved, stdinFrom);
+    // S1: shellcheck quotes each line it reports on, so it reads only files inside the checkout.
+    if (cmd === 'shellcheck') {
+        return (
+            printsFiles() ??
+            checkOutsideRead(cmd, args, stdinFrom, moved || state.cwdMoved, left || state.cwdLeft) ??
+            checkUnlistedProgram(w, inlineEnv, nested)
+        );
+    }
     if (SECRET_PRINTERS.has(cmd)) return printsFiles(cmd === 'jq') ?? checkUnlistedProgram(w, inlineEnv, nested);
     return checkUnlistedProgram(w, inlineEnv, nested);
 }
@@ -2729,6 +2902,12 @@ export function checkCommand(command, state = {}) {
     if (moves.length) state.cwdMoved = true;
     // K1: a directory change into certs/ makes every relative write target in the line one under certs/.
     if (segments.some((s) => changesDirectory(s) && s.some((x) => /(^|\/)certs(\/|$)/.test(x)))) state.cwdInCerts = true;
+    // K1: `1<>file` opens the file for writing too, but the reader (a pinned shared copy) files it
+    // as an input. Read the targets off the text; a `<>` inside quotes refuses more, never less.
+    for (const m of command.matchAll(/<>\s*(?:"([^"]*)"|'([^']*)'|([^\s;&|()<>]+))/g)) {
+        const r = checkWriteTarget(m[1] ?? m[2] ?? m[3], Boolean(state.cwdInCerts), Boolean(state.cwdMoved));
+        if (r) return r;
+    }
     for (const name of arithmeticNames(command)) {
         const r = checkAssigned(name, `(( ${name} ))`);
         if (r) return r;
