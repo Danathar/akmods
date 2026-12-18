@@ -182,10 +182,21 @@ Writes and host safety:
   one, because the file stays open as stdin for every later command. A test reads `.claude/settings.json` and refuses
   every pre-approved `Bash(PREFIX:*)` rule on each kind of secret file, unless
   the rule is listed there as printing no file content.
+- **Files outside the checkout:** `shellcheck` and `bash -n` (also `sh -n`)
+  with an operand, an `--option=VALUE` value or a `<` stdin file that may lie
+  outside the checkout, whatever its name: one starting with `~` or holding `$`,
+  an absolute path elsewhere (`/tmp/x`), or one that climbs out with `..`. No
+  list of secret names covers every token file in a home folder (`~/.pypirc`),
+  so these two read only files inside the checkout.
 - **Signing material:** recognised writes (a redirection, `tee`, `cp`,
   `curl -o`, `tar -x` and the like) to a private-key file or under `certs/`
   (`*.test` files excepted), and any other command naming a path under `certs/`
   unless it is on the hook's read-only list.
+- **The signing key and the agent settings:** the same writes to the
+  checkout's `cosign.pub`, the key users verify signed images against, and to
+  `.claude/settings.json` or `.claude/settings.local.json` in any folder, which
+  hold the permission rules and register this hook (`git diff HEAD >cosign.pub`,
+  `git log -1 >>.claude/settings.json`).
 
 Git commands that could run a program, or read or write a file:
 

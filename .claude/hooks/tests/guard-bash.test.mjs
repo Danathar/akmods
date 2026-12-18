@@ -1567,7 +1567,6 @@ const secretAllowed = [
     // a public key is public, and .envrc is not .env
     'shellcheck cosign.pub',
     'jq . ~/.ssh/id_rsa.pub',
-    'shellcheck ~/.ssh/keys/deploy.pub',
     'jq . ~/.s*/keys/deploy.pub',
     'bash -n .envrc',
     // under -c the next word is $0, not a file the shell reads
@@ -1710,14 +1709,87 @@ const secretBlocked = [
     [`jq . x{${'{a,b}'.repeat(12)}`, 'more brace forms'],
 ];
 
-for (const command of [...allowed, ...secretAllowed]) {
+// S1 by location: shellcheck and `bash -n` print lines of the files they read,
+// and no list of secret names covers every token file in a home folder
+// (~/.pypirc), so they read only files inside the checkout (#437).
+const OUTSIDE = 'may lie outside this checkout';
+const outsideAllowed = [
+    'shellcheck scripts/x.sh',
+    'shellcheck ./fetch-kernel.sh build_files/../fetch-kernel.sh',
+    'shellcheck -e SC2034 --format=gcc fetch-kernel.sh',
+    `shellcheck ${ROOT}fetch-kernel.sh`,
+    'shellcheck - <fetch-kernel.sh',
+    'timeout 60 shellcheck build_files/*/*.sh',
+    'bash -n scripts/x.sh',
+    'bash -n -o posix fetch-kernel.sh',
+    `bash -n ${ROOT}fetch-kernel.sh`,
+    'bash -n <fetch-kernel.sh',
+];
+const outsideBlocked = [
+    ...['~/.pypirc', '"$HOME/x"', '/tmp/x', '../x', 'build_files/../../x', '/etc/../tmp/x', `${ROOT}../x`,
+        '.?/x', '{fetch-kernel.sh,/tmp/x}', '~/.ssh/keys/deploy.pub'].flatMap((name) => [
+        [`shellcheck ${name}`, OUTSIDE],
+        [`shellcheck <${name}`, OUTSIDE],
+    ]),
+    ...['~/.pypirc', '/tmp/x', '../x', 'build_files/../../x', '/proc/self/environ'].flatMap((name) => [
+        [`bash -n ${name}`, OUTSIDE],
+        [`sh -n ${name}`, OUTSIDE],
+        [`bash -n <${name}`, OUTSIDE],
+    ]),
+    ['shellcheck --rcfile=/tmp/x fetch-kernel.sh', OUTSIDE],
+    ['shellcheck -P /tmp fetch-kernel.sh', OUTSIDE],
+    ['bash --rcfile /tmp/x -n fetch-kernel.sh', OUTSIDE],
+    ['timeout 60 shellcheck /tmp/x', OUTSIDE],
+    // after a directory change no relative path is known to stay inside
+    ['cd /tmp && shellcheck x', OUTSIDE],
+    ['cd docs && bash -n ../x', OUTSIDE],
+];
+
+// K1: cosign.pub, the key users verify signed images against, and the agent
+// settings that hold the permission rules and register this hook may not be
+// written, by a redirection or by a writer (#437).
+const PUBKEY = 'would replace cosign.pub';
+const SETTINGS = 'would replace the agent settings';
+const protectedAllowed = [
+    'git log -1 >/tmp/cosign.pub',
+    'git diff HEAD -- .claude/settings.json',
+    'jq . .claude/settings.json',
+    'git log -1 >/tmp/settings.json',
+    'git log -1 >.claude/notes.json',
+];
+const protectedBlocked = [
+    ['git diff HEAD >cosign.pub', PUBKEY],
+    ['>cosign.pub git diff HEAD', PUBKEY],
+    ['git log -1 >>cosign.pub', PUBKEY],
+    ['git log -1 >./cosign.pub', PUBKEY],
+    ['git log -1 >docs/../cosign.pub', PUBKEY],
+    [`git log -1 >${ROOT}cosign.pub`, PUBKEY],
+    ['git log -1 >cosign.p?b', PUBKEY],
+    ['shellcheck fetch-kernel.sh >cosign.pub', PUBKEY],
+    ['{ git log -1; } >cosign.pub', PUBKEY],
+    ['git log -1 | tee cosign.pub', PUBKEY],
+    ['cp /tmp/x cosign.pub', PUBKEY],
+    ['truncate -s 0 cosign.pub', PUBKEY],
+    ['git log -1 >.claude/settings.json', SETTINGS],
+    ['git log -1 >>.claude/settings.json', SETTINGS],
+    ['>.claude/settings.json git log -1', SETTINGS],
+    ['git log -1 >.claude/settings.local.json', SETTINGS],
+    ['git log -1 >./.claude//settings.json', SETTINGS],
+    ['git log -1 >.c*/settings.json', SETTINGS],
+    ['git log -1 >.claude/settings.js?n', SETTINGS],
+    ['git log -1 >~/.claude/settings.json', SETTINGS],
+    ['cp /tmp/x .claude/settings.json', SETTINGS],
+    ['git show HEAD:.claude/settings.json | tee .claude/settings.json', SETTINGS],
+];
+
+for (const command of [...allowed, ...secretAllowed, ...outsideAllowed, ...protectedAllowed]) {
     test(`allows: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 0, `expected allow, got ${r.status}: ${r.stderr}`);
     });
 }
 
-for (const [command, fragment] of [...blocked, ...secretBlocked]) {
+for (const [command, fragment] of [...blocked, ...secretBlocked, ...outsideBlocked, ...protectedBlocked]) {
     test(`blocks: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 2, `expected block, got ${r.status}`);
