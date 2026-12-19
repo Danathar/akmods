@@ -2037,7 +2037,7 @@ function writesGitConfig(segs, relativeMoved, inHooks = false) {
     if (relativeMoved && configName) return true;
     // `cd .git/hooks && cp /tmp/x post-checkout`: after a cd into a folder that may be
     // .git/hooks, any relative file is a hook.
-    if (inHooks) return true;
+    if (inHooks && !/^(\d+|-)$/.test(name)) return true;
     return relativeMoved && segs.slice(0, -1).some((s) => segmentMayBe(s, 'hooks'));
 }
 

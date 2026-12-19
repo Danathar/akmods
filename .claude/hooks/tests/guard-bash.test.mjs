@@ -201,6 +201,10 @@ const allowed = [
     'cp /tmp/x certs/private_key.priv.test',
     'echo hi > build/log.txt',
     'echo hi 2>&1 >/dev/null',
+    // a descriptor copy names no file, even after a cd into a folder named hooks
+    'cd .claude/hooks && ls 2>&1',
+    'cd .claude/hooks && git log -1 2>&1 | head',
+    'cd .claude/hooks && git log -1 >&2',
     'tee build/out.txt',
     'cp cosign.pub /tmp/cosign.pub',
     'openssl x509 -in certs/production/KSIGN_20240711.der -inform DER -noout -text',
