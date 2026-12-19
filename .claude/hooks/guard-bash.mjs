@@ -1981,6 +1981,8 @@ function segmentMayBe(segment, name) {
  * home folder holds rules too.
  */
 function guardedFileWrite(path, cwdMoved = false) {
+    // cwdMoved is false, true (the line changed directory) or 'hooks' (it changed into a
+    // folder that may be .git/hooks).
     const segs = normalize(path).split('/');
     const name = segs[segs.length - 1];
     const folder = segs[segs.length - 2];
@@ -2001,7 +2003,7 @@ function guardedFileWrite(path, cwdMoved = false) {
                 'Print the output to stdout instead, and change cosign.pub in a pull request a human reviews.'
         );
     }
-    if (writesGitConfig(segs, relativeMoved)) {
+    if (writesGitConfig(segs, relativeMoved, relativeMoved && cwdMoved === 'hooks')) {
         return block(
             `Blocked: writing "${path}" would change git's configuration or hooks (.git/config, .git/hooks/, ` +
                 '~/.gitconfig, ~/.config/git/config). A pre-approved git command can print any text, so the write ' +
@@ -2020,7 +2022,7 @@ function guardedFileWrite(path, cwdMoved = false) {
 const GIT_CONFIG_NAMES = ['config', 'config.worktree'];
 
 /** K1: whether the path segments `segs` may name a git configuration file or hook. */
-function writesGitConfig(segs, relativeMoved) {
+function writesGitConfig(segs, relativeMoved, inHooks = false) {
     const name = segs[segs.length - 1];
     const folder = segs[segs.length - 2];
     const configName = GIT_CONFIG_NAMES.some((n) => segmentMayBe(name, n));
@@ -2033,6 +2035,9 @@ function writesGitConfig(segs, relativeMoved) {
     // Once the line has changed directory (`cd .git && ... >>config`), a relative
     // `config` may be the repository's own, and a `hooks` folder may be .git/hooks.
     if (relativeMoved && configName) return true;
+    // `cd .git/hooks && cp /tmp/x post-checkout`: after a cd into a folder that may be
+    // .git/hooks, any relative file is a hook.
+    if (inHooks) return true;
     return relativeMoved && segs.slice(0, -1).some((s) => segmentMayBe(s, 'hooks'));
 }
 
@@ -2523,10 +2528,15 @@ function checkUnlistedProgram(w, inlineEnv, state) {
     return null;
 }
 
+/** The cwdMoved value for write checks: 'hooks' once the shell may sit in .git/hooks. */
+function movedKind(state, moved) {
+    return state.cwdInHooks ? 'hooks' : moved || Boolean(state.cwdMoved);
+}
+
 function checkSegment(words, state) {
     spend();
     for (const out of words.outs ?? []) {
-        const r = checkWriteTarget(out, state.cwdInCerts, Boolean(state.cwdMoved));
+        const r = checkWriteTarget(out, state.cwdInCerts, movedKind(state, false));
         if (r) return r;
     }
     const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
@@ -2802,7 +2812,7 @@ function checkSegment(words, state) {
     }
     // K1: before the gh, git and node rules, which return early.
     const writeBlock =
-        checkWriteCommand(cmd, args, state.cwdInCerts, moved || Boolean(state.cwdMoved)) ??
+        checkWriteCommand(cmd, args, state.cwdInCerts, movedKind(state, moved)) ??
         checkCertsOperands(cmd, args, state.cwdInCerts) ??
         (xargsFed ? checkXargsCerts(cmd, args, words, state.cwdInCerts) : null);
     if (writeBlock) return writeBlock;
@@ -3029,12 +3039,14 @@ export function checkCommand(command, state = {}) {
     state.linking = Boolean(state.linking) || mentionsLink(command, segments);
     if (moves.some((s) => state.linking || dirChangeLeaves(s, relativeOk, cdpath))) state.cwdLeft = true;
     if (moves.length) state.cwdMoved = true;
+    // K1: a directory change into a folder that may be .git/hooks makes any relative write a hook write.
+    if (moves.some((s) => s.some((x) => x.split('/').some((seg) => segmentMayBe(seg, 'hooks'))))) state.cwdInHooks = true;
     // K1: a directory change into certs/ makes every relative write target in the line one under certs/.
     if (segments.some((s) => changesDirectory(s) && s.some((x) => /(^|\/)certs(\/|$)/.test(x)))) state.cwdInCerts = true;
     // K1: `1<>file` opens the file for writing too, but the reader (a pinned shared copy) files it
     // as an input. Read the targets off the text; a `<>` inside quotes refuses more, never less.
     for (const m of command.matchAll(/<>\s*(?:"([^"]*)"|'([^']*)'|([^\s;&|()<>]+))/g)) {
-        const r = checkWriteTarget(m[1] ?? m[2] ?? m[3], Boolean(state.cwdInCerts), Boolean(state.cwdMoved));
+        const r = checkWriteTarget(m[1] ?? m[2] ?? m[3], Boolean(state.cwdInCerts), movedKind(state, false));
         if (r) return r;
     }
     for (const name of arithmeticNames(command)) {
@@ -3096,7 +3108,17 @@ function definedFunctions(command) {
 
 /** The command word of a segment, past assignments and shell keywords, or undefined. */
 function commandWord(words) {
-    return words.find((w) => !isAssignment(w) && !KEYWORDS.has(w));
+    for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (isAssignment(w) || KEYWORDS.has(w) || w === 'coproc') continue;
+        // `time -p f >.env`: the keyword takes -p and --, and the call after it carries the redirection.
+        if (w === 'time') {
+            while (words[i + 1] === '-p' || words[i + 1] === '--') i++;
+            continue;
+        }
+        return w;
+    }
+    return undefined;
 }
 
 // How deep evalTextSegments() reads an eval inside eval text.

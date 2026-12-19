@@ -1838,6 +1838,10 @@ const gitConfigBlocked = [
     ['cd .git && cp /tmp/x hooks/post-checkout', GITCONFIG],
     ['cd .git && cp /tmp/x hooks/', GITCONFIG],
     ['cd .git && tee -a hooks/pre-commit </dev/null', GITCONFIG],
+    // ... and a cd into the hooks folder makes any relative file a hook
+    ['cd .git/hooks && cp /tmp/x post-checkout', GITCONFIG],
+    ['cd .git/hooks && tee -a pre-commit </dev/null', GITCONFIG],
+    ['cd .git && cd hooks && cp /tmp/x pre-push', GITCONFIG],
 ];
 
 // S1: shellcheck --check-sourced (-a) prints every line of a file a script
@@ -1910,6 +1914,9 @@ const callRedirectBlocked = [
     ["eval \"eval 'git diff HEAD'\" >.env", SECRET],
     ['eval git log -1 >>.git/config', GITCONFIG],
     ['f() { git diff HEAD; }; f >.env', FUNCTION_CALL],
+    ['f() { git diff HEAD; }; time f >.env', FUNCTION_CALL],
+    ['f() { git diff HEAD; }; time -p f >.env', FUNCTION_CALL],
+    ['f() { git diff HEAD; }; coproc f >.env', FUNCTION_CALL],
     ['f () { git diff HEAD; }; f >.env', SECRET],
     ['function f { git diff HEAD; }; f >.env', FUNCTION_CALL],
     ['f() { g; }; g() { git diff HEAD; }; f >.env', FUNCTION_CALL],
