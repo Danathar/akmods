@@ -2031,8 +2031,9 @@ function writesGitConfig(segs, relativeMoved) {
         if (segmentMayBe(segs[j - 1], '.git') && segmentMayBe(segs[j], 'hooks')) return true;
     }
     // Once the line has changed directory (`cd .git && ... >>config`), a relative
-    // `config` may be the repository's own.
-    return relativeMoved && configName;
+    // `config` may be the repository's own, and a `hooks` folder may be .git/hooks.
+    if (relativeMoved && configName) return true;
+    return relativeMoved && segs.slice(0, -1).some((s) => segmentMayBe(s, 'hooks'));
 }
 
 /**

@@ -1834,6 +1834,10 @@ const gitConfigBlocked = [
     ['cp /tmp/x .git/hooks/', GITCONFIG],
     // after a cd a relative `config` may be the repository's own
     ['cd docs && git log -1 >>config', GITCONFIG],
+    // ... and a relative `hooks/` may be .git/hooks
+    ['cd .git && cp /tmp/x hooks/post-checkout', GITCONFIG],
+    ['cd .git && cp /tmp/x hooks/', GITCONFIG],
+    ['cd .git && tee -a hooks/pre-commit </dev/null', GITCONFIG],
 ];
 
 // S1: shellcheck --check-sourced (-a) prints every line of a file a script
