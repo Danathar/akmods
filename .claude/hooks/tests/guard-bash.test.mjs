@@ -201,6 +201,10 @@ const allowed = [
     'cp /tmp/x certs/private_key.priv.test',
     'echo hi > build/log.txt',
     'echo hi 2>&1 >/dev/null',
+    // a descriptor copy names no file, even after a cd into a folder named hooks
+    'cd .claude/hooks && ls 2>&1',
+    'cd .claude/hooks && git log -1 2>&1 | head',
+    'cd .claude/hooks && git log -1 >&2',
     'tee build/out.txt',
     'cp cosign.pub /tmp/cosign.pub',
     'openssl x509 -in certs/production/KSIGN_20240711.der -inform DER -noout -text',
@@ -1809,14 +1813,143 @@ const protectedBlocked = [
     ['cp /tmp/cosign.pub ./', PUBKEY],
 ];
 
-for (const command of [...allowed, ...secretAllowed, ...outsideAllowed, ...protectedAllowed]) {
+// K1: git's configuration files and hooks. `git log --format=` prints any text,
+// so an append adds a core.fsmonitor or diff driver that the next pre-approved
+// git status or git diff runs (#439).
+const GITCONFIG = "would change git's configuration or hooks";
+const gitConfigAllowed = [
+    'git log -1 >config',
+    'git log -1 >docs/config.txt',
+    'git log -1 >/tmp/gitconfig',
+    'git log -1 >.github/config.yml',
+    'git config --get user.name',
+    'cat .git/config',
+];
+const gitConfigBlocked = [
+    ['git log -1 >>.git/config', GITCONFIG],
+    ['git diff HEAD >.git/config', GITCONFIG],
+    ['>>.git/config git log -1', GITCONFIG],
+    ['git log -1 >>.git/config.worktree', GITCONFIG],
+    ['git log -1 >>~/.gitconfig', GITCONFIG],
+    ['git log -1 >>~/.config/git/config', GITCONFIG],
+    ['git log -1 >>.git/hooks/pre-commit', GITCONFIG],
+    ['git log -1 >>.g?t/config', GITCONFIG],
+    ['git log -1 | tee -a .git/config', GITCONFIG],
+    ['cp /tmp/x .git/hooks/', GITCONFIG],
+    // after a cd a relative `config` may be the repository's own
+    ['cd docs && git log -1 >>config', GITCONFIG],
+    // ... and a relative `hooks/` may be .git/hooks
+    ['cd .git && cp /tmp/x hooks/post-checkout', GITCONFIG],
+    ['cd .git && cp /tmp/x hooks/', GITCONFIG],
+    ['cd .git && tee -a hooks/pre-commit </dev/null', GITCONFIG],
+    // ... and a cd into the hooks folder makes any relative file a hook
+    ['cd .git/hooks && cp /tmp/x post-checkout', GITCONFIG],
+    ['cd .git/hooks && tee -a pre-commit </dev/null', GITCONFIG],
+    ['cd .git && cd hooks && cp /tmp/x pre-push', GITCONFIG],
+];
+
+// S1: shellcheck --check-sourced (-a) prints every line of a file a script
+// sources, and SHELLCHECK_OPTS hands shellcheck options its command line does
+// not show (#439).
+const CHECK_SOURCED = 'turns on --check-sourced';
+const SHELLCHECK_OPTS = 'sets SHELLCHECK_OPTS';
+const checkSourcedAllowed = [
+    'shellcheck -x fetch-kernel.sh',
+    'shellcheck -s bash -x scripts/x.sh',
+    'shellcheck -S warning fetch-kernel.sh',
+    'shellcheck --color=always fetch-kernel.sh',
+    'shellcheck -x - <fetch-kernel.sh',
+    'grep -n SHELLCHECK_OPTS docs/security/SECURITY-AI.md',
+    'declare -p SHELLCHECK_OPTS',
+];
+const checkSourcedBlocked = [
+    ["shellcheck -s bash -x -a - <<<'source ./.env'", CHECK_SOURCED],
+    ["shellcheck -x -a - <<<'source ~/.pypirc'", CHECK_SOURCED],
+    ["shellcheck -xa - <<<'source ./.env'", CHECK_SOURCED],
+    ['shellcheck -ax fetch-kernel.sh', CHECK_SOURCED],
+    ['shellcheck -a -x fetch-kernel.sh', CHECK_SOURCED],
+    ['shellcheck --check-sourced -x fetch-kernel.sh', CHECK_SOURCED],
+    ['shellcheck --check-sou -x fetch-kernel.sh', CHECK_SOURCED],
+    ['shellcheck --ch fetch-kernel.sh', CHECK_SOURCED],
+    ['timeout 60 shellcheck -a fetch-kernel.sh', CHECK_SOURCED],
+    ["SHELLCHECK_OPTS=-a shellcheck -x - <<<'source ./.env'", SHELLCHECK_OPTS],
+    ['SHELLCHECK_OPTS=./.env shellcheck fetch-kernel.sh', SHELLCHECK_OPTS],
+    ['SHELLCHECK_OPTS+=-a shellcheck fetch-kernel.sh', SHELLCHECK_OPTS],
+    ['env SHELLCHECK_OPTS=-a shellcheck fetch-kernel.sh', SHELLCHECK_OPTS],
+    ['SHELLCHECK_OPTS=-a; shellcheck fetch-kernel.sh', SHELLCHECK_OPTS],
+    ['export SHELLCHECK_OPTS=-a; shellcheck fetch-kernel.sh', SHELLCHECK_OPTS],
+    ['export SHELLCHECK_OPTS', SHELLCHECK_OPTS],
+    ['read SHELLCHECK_OPTS <<<-a; shellcheck fetch-kernel.sh', SHELLCHECK_OPTS],
+];
+
+// T4: xargs hands a program that prints the files it reads operands no word
+// in the line names (#439).
+const XARGS = 'xargs adds arguments read at run time';
+const xargsPrinterBlocked = [
+    ["xargs shellcheck <<<'../x'", XARGS],
+    ['echo ~/.pypirc | xargs shellcheck', XARGS],
+    ['xargs -a list.txt shellcheck', XARGS],
+    ["find . -name '*.json' | xargs jq .", XARGS],
+    ['git ls-files | xargs yq .', XARGS],
+    ['echo x | xargs timeout 5 actionlint', XARGS],
+];
+
+// S1: a redirection on eval, or on the call of a shell function, applies to
+// every command the eval text or the function body runs (#439).
+const FUNCTION_CALL = 'is a shell function called with a redirection';
+const callRedirectAllowed = [
+    'eval git diff HEAD 2>&1',
+    "eval 'git log --stdin' </dev/null",
+    'eval echo hi >out.txt; git diff HEAD',
+    'f() { echo hi; }; f >out.txt; git diff HEAD',
+    'f() if true; then echo hi; fi; f >out.txt; git diff HEAD',
+    'f() { git diff HEAD; }; f',
+    'f() { git diff HEAD; }; f 2>&1',
+    'f() { git log --stdin; }; f </dev/null',
+    'f() { git log -1; }; f >/tmp/log.txt',
+    'function f { git log -1; }; f | head -5',
+    "eval 'f() { git diff HEAD; }'; f 2>&1",
+];
+const callRedirectBlocked = [
+    ['eval git diff HEAD >.env', SECRET],
+    ["eval 'git diff HEAD' >.env", SECRET],
+    ["eval 'git log --stdin' <.env", SECRET],
+    ['{ eval git diff HEAD; } >.env', SECRET],
+    ["eval \"eval 'git diff HEAD'\" >.env", SECRET],
+    ['eval git log -1 >>.git/config', GITCONFIG],
+    ['f() { git diff HEAD; }; f >.env', FUNCTION_CALL],
+    ['f() { git diff HEAD; }; time f >.env', FUNCTION_CALL],
+    ['f() { git diff HEAD; }; time -p f >.env', FUNCTION_CALL],
+    ['f() { git diff HEAD; }; coproc f >.env', FUNCTION_CALL],
+    ['f () { git diff HEAD; }; f >.env', SECRET],
+    ['function f { git diff HEAD; }; f >.env', FUNCTION_CALL],
+    ['f() { g; }; g() { git diff HEAD; }; f >.env', FUNCTION_CALL],
+    ['f() if true; then git diff HEAD; fi; f >.env', FUNCTION_CALL],
+    ['function f while true; do git log --stdin; done; f <.env', FUNCTION_CALL],
+    ['f() { git log --stdin; }; f <.env', FUNCTION_CALL],
+    ['f() { git log -1; }; { f; } >>.git/config', GITCONFIG],
+    ["f() { eval 'git diff HEAD'; }; f >.env", FUNCTION_CALL],
+    ["f() { git diff HEAD; }; eval 'f >.env'", FUNCTION_CALL],
+    ['f() { git diff HEAD; }; eval f >.env', FUNCTION_CALL],
+    ["eval 'f() { git diff HEAD; }'; f >.env", FUNCTION_CALL],
+    ["eval 'f() { git log --stdin; }'; f <.env", FUNCTION_CALL],
+    ["eval 'f() { git diff HEAD; }'; eval f >.env", FUNCTION_CALL],
+];
+
+for (const command of [
+    ...allowed, ...secretAllowed, ...outsideAllowed, ...protectedAllowed, ...gitConfigAllowed, ...checkSourcedAllowed,
+    ...callRedirectAllowed,
+]) {
     test(`allows: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 0, `expected allow, got ${r.status}: ${r.stderr}`);
     });
 }
 
-for (const [command, fragment] of [...blocked, ...secretBlocked, ...outsideBlocked, ...protectedBlocked]) {
+for (const [command, fragment] of [
+    ...blocked, ...secretBlocked, ...outsideBlocked, ...protectedBlocked, ...gitConfigBlocked, ...checkSourcedBlocked,
+    ...xargsPrinterBlocked, ...callRedirectBlocked,
+]) {
     test(`blocks: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 2, `expected block, got ${r.status}`);

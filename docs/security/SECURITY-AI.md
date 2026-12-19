@@ -177,7 +177,13 @@ Writes and host safety:
   is also refused with such a file as its stdin redirection
   (`git log --stdin <.env`) or as an output redirection target
   (`git diff HEAD >.env`), including a redirection written after a group
-  (`{ git log --stdin; } <.env`, `done >.env`, `coproc { ...; } <.env`). `exec
+  (`{ git log --stdin; } <.env`, `done >.env`, `coproc { ...; } <.env`), one
+  written on `eval` (`eval git diff HEAD >.env`, `eval 'git log --stdin' <.env`),
+  and one written on the call of a shell function whose body runs git
+  (`f() { git diff HEAD; }; f >.env`, also `function f`, a body that calls a
+  function defined later, and a function defined or called inside `eval` text):
+  bash applies such a redirection to every command the eval text or the body
+  runs. `2>&1` and `</dev/null` name no file and pass. `exec
   <.env` and `exec 3<.env` are refused too, as is a `trap` action that runs
   one, because the file stays open as stdin for every later command. A test reads `.claude/settings.json` and refuses
   every pre-approved `Bash(PREFIX:*)` rule on each kind of secret file, unless
@@ -187,7 +193,14 @@ Writes and host safety:
   outside the checkout, whatever its name: one starting with `~` or holding `$`,
   an absolute path elsewhere (`/tmp/x`), or one that climbs out with `..`. No
   list of secret names covers every token file in a home folder (`~/.pypirc`),
-  so these two read only files inside the checkout.
+  so these two read only files inside the checkout. `shellcheck`'s
+  `--check-sourced` (`-a`, also in a cluster such as `-xa` or as a prefix such
+  as `--check-sou`) is refused: it prints every line of a file a script
+  sources, and the script can be a here-string
+  (`shellcheck -x -a - <<<'source ./.env'`), so no operand names the file. So
+  is any assignment to `SHELLCHECK_OPTS`, which shellcheck reads as extra
+  options and file operands its command line does not show. `-x` on its own
+  stays allowed.
 - **Signing material:** recognised writes (a redirection, `tee`, `cp`,
   `curl -o`, `tar -x` and the like) to a private-key file or under `certs/`
   (`*.test` files excepted), and any other command naming a path under `certs/`
@@ -197,6 +210,12 @@ Writes and host safety:
   `.claude/settings.json` or `.claude/settings.local.json` in any folder, which
   hold the permission rules and register this hook (`git diff HEAD >cosign.pub`,
   `git log -1 >>.claude/settings.json`).
+- **Git's configuration and hooks:** the same writes to `.git/config` (and
+  `config.worktree`), anything under `.git/hooks/`, `~/.gitconfig` and
+  `~/.config/git/config`, and, after a `cd` in the same line, to a relative
+  `config`. `git log --format=` prints any text, so `git log -1 >>.git/config`
+  could add a `core.fsmonitor` or diff program that the next pre-approved
+  `git status` or `git diff` runs.
 
 Git commands that could run a program, or read or write a file:
 
@@ -282,8 +301,10 @@ How it finds the commands to check:
 - **Wrappers:** the hook looks through a wrapper such as `env` (including
   `env -S`), `exec`, `timeout`, `xargs`, `flock`, `watch`, `taskset`, `chrt`,
   `ionice`, `unshare`, `systemd-run`, `flatpak-spawn`, `bwrap` or `find -exec` to the command it runs,
-  and into `eval` and `sh -c` strings. `xargs` running git, node or a shell is
-  refused, because its arguments arrive at run time.
+  and into `eval` and `sh -c` strings. `xargs` running git, node, a shell or a
+  program that prints the files it reads (`shellcheck`, `jq`, `yq`,
+  `actionlint`, `bats`) is refused, because its arguments arrive at run time
+  (`echo ~/.pypirc | xargs shellcheck`, `xargs -a list.txt shellcheck`).
 - **Other programs:** behind a program the hook does not know, such as
   `setarch`, `prlimit`, `strace` or `script -qc`, each later word or command
   string naming a checked command is checked as though it stood alone. The
