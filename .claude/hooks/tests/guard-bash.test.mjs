@@ -1580,10 +1580,9 @@ const secretAllowed = [
     'git diff --stat HEAD -- build_files/common',
     'git log --oneline -5 -- fetch-kernel.sh',
     'git diff -- *.md',
-    // a descriptor copy, a write to an ordinary file, a group that holds no git, an
-    // exec that opens /dev/null, and a trap that runs an ordinary command
+    // a descriptor copy, a group that holds no git, an exec that opens /dev/null,
+    // and a trap that runs an ordinary command
     '{ git log -1; } 2>&1',
-    'git log -1 >out.txt',
     '{ echo hi; } >out.txt; git log -1',
     'coproc { git log -1; } 2>&1',
     'exec </dev/null; git log --stdin',
@@ -1763,16 +1762,16 @@ const outsideBlocked = [
 const PUBKEY = 'would replace cosign.pub';
 const SETTINGS = 'would replace the agent settings';
 const protectedAllowed = [
-    'git log -1 >/tmp/cosign.pub',
+    'echo hi >/tmp/cosign.pub',
     'git diff HEAD -- .claude/settings.json',
     'jq . .claude/settings.json',
-    'git log -1 >/tmp/settings.json',
-    'git log -1 >.claude/notes.json',
-    'cd .claude && git log -1 >/tmp/settings.json',
-    'git log -1 >docs/settings.json',
+    'echo hi >/tmp/settings.json',
+    'echo hi >.claude/notes.json',
+    'cd .claude && echo hi >/tmp/settings.json',
+    'echo hi >docs/settings.json',
     'cp /tmp/x .claude/',
     'cp /tmp/notes.txt .claude/',
-    'git log -1 >/tmp/nonexistent-dir/cosign.pub',
+    'echo hi >/tmp/nonexistent-dir/cosign.pub',
     'shellcheck -P lib:build_files -x fetch-kernel.sh',
 ];
 const protectedBlocked = [
@@ -1818,10 +1817,10 @@ const protectedBlocked = [
 // git status or git diff runs (#439).
 const GITCONFIG = "would change git's configuration or hooks";
 const gitConfigAllowed = [
-    'git log -1 >config',
-    'git log -1 >docs/config.txt',
-    'git log -1 >/tmp/gitconfig',
-    'git log -1 >.github/config.yml',
+    'echo hi >config',
+    'echo hi >docs/config.txt',
+    'echo hi >/tmp/gitconfig',
+    'echo hi >.github/config.yml',
     'git config --get user.name',
     'cat .git/config',
 ];
@@ -1901,12 +1900,12 @@ const callRedirectAllowed = [
     'eval git diff HEAD 2>&1',
     "eval 'git log --stdin' </dev/null",
     'eval echo hi >out.txt; git diff HEAD',
-    'f() { echo hi; }; f >out.txt; git diff HEAD',
-    'f() if true; then echo hi; fi; f >out.txt; git diff HEAD',
+    'f() { echo hi; }; f >out.txt',
+    'f() if true; then echo hi; fi; f >out.txt',
     'f() { git diff HEAD; }; f',
     'f() { git diff HEAD; }; f 2>&1',
     'f() { git log --stdin; }; f </dev/null',
-    'f() { git log -1; }; f >/tmp/log.txt',
+    'f() { git log -1; }; f >/dev/null',
     'function f { git log -1; }; f | head -5',
     "eval 'f() { git diff HEAD; }'; f 2>&1",
 ];
@@ -1934,11 +1933,61 @@ const callRedirectBlocked = [
     ["eval 'f() { git diff HEAD; }'; f >.env", FUNCTION_CALL],
     ["eval 'f() { git log --stdin; }'; f <.env", FUNCTION_CALL],
     ["eval 'f() { git diff HEAD; }'; eval f >.env", FUNCTION_CALL],
+    // where a body ends is not tracked, so a git after the call counts too
+    ['f() { echo hi; }; f >out.txt; git diff HEAD', FUNCTION_CALL],
+    ['f() if true; then echo hi; fi; f >out.txt; git diff HEAD', FUNCTION_CALL],
+    ['f() { git log -1; }; f >/tmp/log.txt', FUNCTION_CALL],
+];
+
+// K1: a pre-approved git command writes no file at all. `git log --format=` and
+// `git show REV:PATH` print any text, so a redirection onto any path writes
+// chosen bytes, this hook included (#443).
+const GIT_WRITE = 'is pre-approved as a read-only command';
+const gitWriteAllowed = [
+    'git log -1 2>&1',
+    'git show HEAD >&2',
+    'git log -1 >&-',
+    'git log -1 >/dev/null',
+    'git diff HEAD 2>/dev/null',
+    'git log -1 >/dev/stdout',
+    'git status >/dev/stderr',
+    'git log -1 >/dev/tty',
+    'git log -1 >/dev/fd/2',
+    'git ls-files >files.txt',
+    'git log -1 | head -5',
+];
+const gitWriteBlocked = [
+    ['git log -1 >.claude/hooks/guard-bash.mjs', GIT_WRITE],
+    ['git log -1 >>.claude/hooks/guard-bash.mjs', GIT_WRITE],
+    ['git show HEAD~1:.claude/hooks/guard-bash.mjs >.claude/hooks/guard-bash.mjs', GIT_WRITE],
+    ['git log -1 >notes.txt', GIT_WRITE],
+    ['git show HEAD >notes.txt', GIT_WRITE],
+    ['>notes.txt git log -1', GIT_WRITE],
+    ['git log -1 >&notes.txt', GIT_WRITE],
+    ['git diff HEAD &>diff.txt', GIT_WRITE],
+    ['git log -1 2>&1 >notes.txt', GIT_WRITE],
+    ['git status >status.txt', GIT_WRITE],
+    ['git branch >branches.txt', GIT_WRITE],
+    ['git log -1 >out.txt', GIT_WRITE],
+    ['git log -1 >/tmp/log.txt', GIT_WRITE],
+    ['git log -1 >/dev/shm/x', GIT_WRITE],
+    ['git log -1 >/tmp/cosign.pub', GIT_WRITE],
+    ['git log -1 >/tmp/settings.json', GIT_WRITE],
+    ['git log -1 >.claude/notes.json', GIT_WRITE],
+    ['cd .claude && git log -1 >/tmp/settings.json', GIT_WRITE],
+    ['git log -1 >docs/settings.json', GIT_WRITE],
+    ['git log -1 >config', GIT_WRITE],
+    ['git log -1 >docs/config.txt', GIT_WRITE],
+    ['git log -1 >.github/config.yml', GIT_WRITE],
+    ['git log -1 >"$F"', GIT_WRITE],
+    ['{ git log -1; } >notes.txt', GIT_WRITE],
+    ['eval git log -1 >notes.txt', GIT_WRITE],
+    ['timeout 5 git log -1 >notes.txt', GIT_WRITE],
 ];
 
 for (const command of [
     ...allowed, ...secretAllowed, ...outsideAllowed, ...protectedAllowed, ...gitConfigAllowed, ...checkSourcedAllowed,
-    ...callRedirectAllowed,
+    ...callRedirectAllowed, ...gitWriteAllowed,
 ]) {
     test(`allows: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
@@ -1948,7 +1997,7 @@ for (const command of [
 
 for (const [command, fragment] of [
     ...blocked, ...secretBlocked, ...outsideBlocked, ...protectedBlocked, ...gitConfigBlocked, ...checkSourcedBlocked,
-    ...xargsPrinterBlocked, ...callRedirectBlocked,
+    ...xargsPrinterBlocked, ...callRedirectBlocked, ...gitWriteBlocked,
 ]) {
     test(`blocks: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
