@@ -1953,6 +1953,8 @@ const gitWriteAllowed = [
     'git status >/dev/stderr',
     'git log -1 >/dev/tty',
     'git log -1 >/dev/fd/2',
+    'git log -1 >&12',
+    'git log -1 >/dev/fd/12',
     'git ls-files >files.txt',
     'git log -1 | head -5',
 ];
@@ -1980,6 +1982,14 @@ const gitWriteBlocked = [
     ['git log -1 >docs/config.txt', GIT_WRITE],
     ['git log -1 >.github/config.yml', GIT_WRITE],
     ['git log -1 >"$F"', GIT_WRITE],
+    // the no-file pattern is anchored at both ends: a target that only starts or ends like one is a file
+    ['git log -1 >notes1', GIT_WRITE],
+    ['git log -1 >/tmp/x/dev/null', GIT_WRITE],
+    ['git log -1 >1notes.txt', GIT_WRITE],
+    ['git log -1 >/dev/null.txt', GIT_WRITE],
+    ['git fetch >out.txt', GIT_WRITE],
+    // the refusal names the way out
+    ['git log -1 >notes.txt', 'Edit or Write tool'],
     ['{ git log -1; } >notes.txt', GIT_WRITE],
     ['eval git log -1 >notes.txt', GIT_WRITE],
     ['timeout 5 git log -1 >notes.txt', GIT_WRITE],
