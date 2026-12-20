@@ -234,6 +234,13 @@
 //       config.worktree), anything under .git/hooks/, ~/.gitconfig and
 //       ~/.config/git/config (`git log -1 >>.git/config` adds a core.fsmonitor
 //       the next git status runs); after a cd, a relative `config` counts too.
+//       A pre-approved git command (status, diff, log, show, branch, fetch)
+//       writes no file at all: a redirection onto any path is refused
+//       (`git log -1 >.claude/hooks/guard-bash.mjs` replaces this hook,
+//       `git log -1 >notes.txt` writes a file no list names), after a group
+//       closer, on eval and on a function call as above. Only a descriptor
+//       copy (`2>&1`, `>&-`), /dev/null, /dev/stdout, /dev/stderr, /dev/tty
+//       and /dev/fd/N pass.
 //       Behind xargs the names arrive on stdin, so a command that is not on
 //       that read-only list is refused when its input can name certs/: the
 //       session is under certs/, or a segment piped into it, a here-string or
@@ -2436,6 +2443,33 @@ function checkGitSecretRead(args, stdinFrom, outs = []) {
     return null;
 }
 
+// The git subcommands .claude/settings.json pre-approves (`Bash(git log:*)` and the like).
+const PREAPPROVED_GIT = new Set(['status', 'diff', 'log', 'show', 'branch', 'fetch']);
+// Redirection targets that name no file: a descriptor copy or close (`2>&1`, `>&-`),
+// and the devices that only pass output on.
+const NO_FILE_TARGET = /^(?:\d+|-|\/dev\/(?:null|stdout|stderr|tty|fd\/(?:\d+|N)))$/;
+
+/**
+ * K1: a pre-approved git command writes no file at all (#443). `git log --format=`
+ * and `git show REV:PATH` print any text, so a redirection onto any path would
+ * write chosen bytes with no prompt: `git log -1 >.claude/hooks/guard-bash.mjs`
+ * replaces this hook, which runs before every later Bash call, and refusing only
+ * named files leaves every other file (the Edit/Write paths marked ask included)
+ * writable. The reader files `2>&1` and `>1` alike, so a target made only of
+ * digits is read as a descriptor.
+ */
+function checkGitFileWrite(args, outs = []) {
+    const sub = gitSubcommand(args);
+    if (!PREAPPROVED_GIT.has(sub)) return null;
+    const out = outs.find((o) => o !== '' && !NO_FILE_TARGET.test(o));
+    if (out === undefined) return null;
+    return block(
+        `Blocked: \`git ${sub}\` writing into \`${out}\`. git ${sub} is pre-approved as a read-only command, and ` +
+            `a redirection would let it write chosen text into any file (this hook included) with no prompt. ` +
+            'Read the output directly, or write the file with the Edit or Write tool.'
+    );
+}
+
 /** Index of the shell's leading `-c` option, or -1: a shell stops reading options at its first operand or `--`. */
 function leadingCIndex(args) {
     for (let i = 0; i < args.length; i++) {
@@ -2859,7 +2893,7 @@ function checkSegment(words, state) {
         const dir = gitChdirLeaves(args, moved);
         if (dir !== null) return refuseLeftCheckout(`git -C ${dir}`);
         // S1: `git diff /dev/null .env` and `git log --stdin <.env` print the file.
-        return checkGitSecretRead(args, stdinFrom, words.outs);
+        return checkGitSecretRead(args, stdinFrom, words.outs) ?? checkGitFileWrite(args, words.outs);
     }
     if (cmd === 'node' || cmd === 'nodejs') {
         const r = checkNode(cmd, args, { ...(state.exportedEnv ?? {}), ...inlineEnv });

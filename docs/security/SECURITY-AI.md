@@ -216,6 +216,16 @@ Writes and host safety:
   `config`. `git log --format=` prints any text, so `git log -1 >>.git/config`
   could add a `core.fsmonitor` or diff program that the next pre-approved
   `git status` or `git diff` runs.
+- **Any file written by a pre-approved git command:** `git status`, `git diff`,
+  `git log`, `git show`, `git branch` and `git fetch` are pre-approved as
+  read-only, so an output redirection on them is refused whatever file it
+  names (`git log -1 >notes.txt`, `git log -1 >.claude/hooks/guard-bash.mjs`,
+  `git show HEAD~1:.claude/hooks/guard-bash.mjs >.claude/hooks/guard-bash.mjs`).
+  `git log --format=` and `git show` print any text, so a list of protected
+  files leaves every other file writable, this hook included, and the hook
+  runs before every later Bash call. A redirection after a group, on `eval` or
+  on a shell function call counts as above. Only a descriptor copy (`2>&1`),
+  `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty` and `/dev/fd/N` pass.
 
 Git commands that could run a program, or read or write a file:
 
@@ -315,9 +325,10 @@ How it finds the commands to check:
 Do not rely on the guard for these. Putting one behind a program such as
 `timeout` or `script -qc` does not get it refused.
 
-- Writes that put git's output into a file, which the secret-file rule does not read:
-  `git diff HEAD >.env`, `>.env git diff HEAD`, and
+- A write through git that no redirection shows:
   `git log -p --outpu{t,t}=.env -1` (a brace group that builds the option).
+  A redirection that targets a file named only with digits (`git log -1 >1`)
+  is read as a descriptor copy and passes.
 - Secret files named by a variable or by the output of a substitution rather
   than spelled out (`jq . "$F"`), and a pre-approved program that prints a
   file other than through its file operands.

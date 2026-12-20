@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '7afc6d4e14deba7bfa8afad8c9360cc40a6fa82f6f8f60299e863226ac7c38aa';
+const CORPUS_SHA256 = '2a14e453e78403860a0ddca4bb225fd3fdfebfa7eed5dc3e988276a373a252a9';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -50,7 +50,18 @@ const corpus = JSON.parse(raw.toString('utf8'));
 //       with `./` too. A variable is not a literal path, so the cd counts as
 //       leaving the checkout, with or without CDPATH. Reading the variable's
 //       value would loosen that.
-const OVER_REFUSED = new Set(['allow-quoted-substitution-array', 'dir-change-cdpath-allow-root']);
+//   allow-function-call-redirect-no-gated-command,
+//   allow-function-call-compound-body-no-gated-command
+//       `f() { echo hi; }; f >out; git diff HEAD`: a pre-approved git command
+//       may write no file (#443), and the gate does not track where a function
+//       body ends, so every command on the line is checked as though the call's
+//       `>out` were written on it, `git diff HEAD` included. Telling which
+//       commands a body runs would loosen that: a body can call a function
+//       defined later, or call itself, and run a git written after the call.
+const OVER_REFUSED = new Set([
+    'allow-quoted-substitution-array', 'dir-change-cdpath-allow-root',
+    'allow-function-call-redirect-no-gated-command', 'allow-function-call-compound-body-no-gated-command',
+]);
 
 const KNOWN_GAPS = new Set([
     // A brace group that builds an output option: the gate reads a read of a
