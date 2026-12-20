@@ -10,17 +10,17 @@
 [![AI assisted](https://img.shields.io/badge/AI-assisted-d29922)](#about-this-project)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
-A personal fork of [`ublue-os/akmods`](https://github.com/ublue-os/akmods). It exists to feed [`zfs-aurora-complex`](https://github.com/Danathar/zfs-aurora-complex), and it publishes no images of its own.
+A personal fork of [`ublue-os/akmods`](https://github.com/ublue-os/akmods). It exists to feed [`zfs-aurora-complex`](https://github.com/Danathar/zfs-aurora-complex) and [`zfs-kinoite-complex`](https://github.com/Danathar/zfs-kinoite-complex), and it publishes no images of its own.
 
 ## Why This Fork Exists
 
-This is a personal fork of [`ublue-os/akmods`](https://github.com/ublue-os/akmods), kept in sync with upstream. Upstream builds kernel modules (kmods) for [Universal Blue](https://universal-blue.org/) images, and caches them as container images (the akmods cache). This fork exists for one reason: to feed [`zfs-aurora-complex`](https://github.com/Danathar/zfs-aurora-complex), which builds a signed Aurora DX image with ZFS kernel modules.
+This is a personal fork of [`ublue-os/akmods`](https://github.com/ublue-os/akmods), kept in sync with upstream. Upstream builds kernel modules (kmods) for [Universal Blue](https://universal-blue.org/) images, and caches them as container images (the akmods cache). This fork exists for one reason: to feed two ZFS desktop image repositories, [`zfs-aurora-complex`](https://github.com/Danathar/zfs-aurora-complex), which builds a signed Aurora DX image with ZFS kernel modules, and [`zfs-kinoite-complex`](https://github.com/Danathar/zfs-kinoite-complex), which builds a testing-only Fedora Kinoite image with ZFS kernel modules.
 
-Anything pushed to this fork's `main` becomes the source of the next `zfs-aurora-complex` build.
+Anything pushed to this fork's `main` becomes the source of the next `zfs-aurora-complex` build and the next `zfs-kinoite-complex` build.
 
 How it works:
 
-- `zfs-aurora-complex` does not pull an image from here. Its CI clones this repo's source at a resolved commit.
+- Neither `zfs-aurora-complex` nor `zfs-kinoite-complex` pulls an image from here. Their CI clones this repo's source at a resolved commit.
 - By default it follows `main`. It can pin an exact commit in its own `ci/defaults.json`, to avoid an upstream regression or to repeat an old build.
 - It then builds the shared ZFS akmods cache from this repo's `Justfile` and `build_files/zfs` scripts.
 
@@ -54,7 +54,7 @@ This fork is maintained by [@Danathar](https://github.com/Danathar) with help fr
 
 What level 6 allows here:
 
-- Agents file issues and open pull requests on this fork. An agent pull request merges once the required checks pass, unless it carries the `hold` label. A push to `main` feeds the next `zfs-aurora-complex` build (see [Why This Fork Exists](#why-this-fork-exists)), so those checks are the gate. [`docs/branch-protection.md`](docs/branch-protection.md) lists the required checks. [`docs/risk-tiers.md`](docs/risk-tiers.md) says which changes need a human.
+- Agents file issues and open pull requests on this fork. An agent pull request merges once the required checks pass, unless it carries the `hold` label. A push to `main` feeds the next `zfs-aurora-complex` and `zfs-kinoite-complex` builds (see [Why This Fork Exists](#why-this-fork-exists)), so those checks are the gate. [`docs/branch-protection.md`](docs/branch-protection.md) lists the required checks. [`docs/risk-tiers.md`](docs/risk-tiers.md) says which changes need a human.
 - The reviewer agent backs each finding with a file and line. It never merges, approves or closes a pull request.
 - [`docs/multi-agent.md`](docs/multi-agent.md) describes how agents share the repo.
 

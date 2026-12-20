@@ -1,8 +1,8 @@
 # Risk tiers
 
 How risky is a change to `Danathar/akmods`? This fork builds **signed** Fedora
-akmod RPMs and publishes them as OCI images to `ghcr.io/danathar/*`; another
-repository (`Danathar/zfs-aurora-complex`) consumes the fork as source. A bad
+akmod RPMs and publishes them as OCI images to `ghcr.io/danathar/*`; two other
+repositories (`Danathar/zfs-aurora-complex` and `Danathar/zfs-kinoite-complex`) consume the fork as source. A bad
 change can leak or invalidate signing material, publish to the wrong registry,
 or ship an unsigned/mis-signed kernel module to every machine that pulls the
 image. Tiers say how much scrutiny a change needs. How a pull request is
