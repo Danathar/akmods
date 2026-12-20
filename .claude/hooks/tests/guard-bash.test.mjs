@@ -1958,6 +1958,8 @@ const gitWriteAllowed = [
     'git log -1 >/dev/fd/12',
     'git ls-files >files.txt',
     'git log -1 | head -5',
+    // bash fails on an empty file name before git runs, so there is nothing to refuse
+    "git log -1 >''",
 ];
 const gitWriteBlocked = [
     ['git log -1 >.claude/hooks/guard-bash.mjs', GIT_WRITE],
@@ -1995,6 +1997,7 @@ const gitWriteBlocked = [
     ['git fetch >out.txt', GIT_WRITE],
     // the refusal names the way out
     ['git log -1 >notes.txt', 'Edit or Write tool'],
+    ['git log -1 >notes.txt', 'write chosen text into any file'],
     ['{ git log -1; } >notes.txt', GIT_WRITE],
     ['eval git log -1 >notes.txt', GIT_WRITE],
     ['timeout 5 git log -1 >notes.txt', GIT_WRITE],
@@ -2244,6 +2247,15 @@ test('tokenize adds an extglob reading only for a group, and a joined one only f
         [['/usr/bin/g@'], ['i'], ['t', 'diff'], ['/usr/bin/g*t', 'diff']]);
     assert.deepEqual(words("bash -c 'g@\\\n(i)t push'"),
         [['bash', '-c', 'g@\\\n(i)t push'], ['bash', '-c', 'g*t push']]);
+});
+
+// `<&N` duplicates an input descriptor: its target is what the segment reads,
+// never a file it writes (the secret-read checks read stdinFrom).
+test('tokenize reads a <& target as input, not as a write target', () => {
+    const [segment] = tokenize('cat <&3');
+    assert.deepEqual([...segment], ['cat']);
+    assert.equal(segment.stdinFrom, '3');
+    assert.deepEqual(segment.outs, []);
 });
 
 // env -S / --split-string takes the next word whole (#305); listing it as a
