@@ -1,7 +1,8 @@
 # Contributing to Danathar/akmods
 
 This is a personal fork of [`ublue-os/akmods`](https://github.com/ublue-os/akmods) that feeds
-[`zfs-aurora-complex`](https://github.com/Danathar/zfs-aurora-complex). See `README.md` ("Why This Fork
+[`zfs-aurora-complex`](https://github.com/Danathar/zfs-aurora-complex) and
+[`zfs-kinoite-complex`](https://github.com/Danathar/zfs-kinoite-complex). See `README.md` ("Why This Fork
 Exists") and [`FORK-PATCHES.md`](FORK-PATCHES.md).
 
 ## Where contributions belong
@@ -9,7 +10,7 @@ Exists") and [`FORK-PATCHES.md`](FORK-PATCHES.md).
 - **General akmods improvements** (new kmods, kernel flavors, upstream bug fixes) belong in
   [`ublue-os/akmods`](https://github.com/ublue-os/akmods) — follow its
   [contributor guide](https://docs.projectbluefin.io/contributing). They reach this fork through upstream merges.
-- **Fork-specific changes** (anything that serves `zfs-aurora-complex`, CI/tooling for this fork, agent docs)
+- **Fork-specific changes** (anything that serves `zfs-aurora-complex` or `zfs-kinoite-complex`, CI/tooling for this fork, agent docs)
   go here. Open issues and PRs against `Danathar/akmods` only; never against upstream from this fork's work.
 
 ## Making a change

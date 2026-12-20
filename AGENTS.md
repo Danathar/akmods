@@ -9,11 +9,12 @@ This file is the **authoritative** agent guide. `CLAUDE.md`, `.github/copilot-in
 Fedora akmod RPMs into OCI cache images using a `Justfile`, `Containerfile.in`, `images.yaml` and the scripts
 in `build_files/` (`common`, `extra`, `nvidia`, `zfs`, `prep`, `post`, `test`).
 
-The fork exists to feed [`Danathar/zfs-aurora-complex`](https://github.com/Danathar/zfs-aurora-complex).
-That repo clones this one **as source** at build time, rewrites the `main.zfs` target in `images.yaml`, and
-runs this repo's `just push`. Any commit on this fork's `main` can therefore change that repo's next build.
-**If patch P2 (image name from `images.yaml`) regresses, `zfs-aurora-complex` publishes to the wrong image
-name.**
+The fork exists to feed [`Danathar/zfs-aurora-complex`](https://github.com/Danathar/zfs-aurora-complex) and
+[`Danathar/zfs-kinoite-complex`](https://github.com/Danathar/zfs-kinoite-complex).
+Each of those repos clones this one **as source** at build time, rewrites the `main.zfs` target in `images.yaml`, and
+runs this repo's `just push`. Any commit on this fork's `main` can therefore change both repos' next builds.
+**If patch P2 (image name from `images.yaml`) regresses, `zfs-aurora-complex` and `zfs-kinoite-complex` publish to the
+wrong image name.**
 
 ## Fork vs upstream
 
