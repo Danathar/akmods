@@ -215,6 +215,11 @@ function readSegments(input) {
     const endWord = () => {
         if (word !== null) {
             if (skip === 'in') stdinFrom = word;
+            else if (skip === 'inout') {
+                // `<> file` opens read-write: it reads and can write.
+                stdinFrom = word;
+                outs.push(word);
+            }
             else if (skip === 'here') hereString = word;
             else if (skip === 'out') outs.push(word);
             else if (skip === null) words.push(word);
@@ -328,7 +333,7 @@ function readSegments(input) {
             const op = REDIRECT.exec(input.slice(i, i + 3))[0];
             if (word !== null && /^\d+$/.test(word)) word = null; // fd number: `2>`
             endWord();
-            skip = op === '<<<' ? 'here' : op.startsWith('<') ? 'in' : 'out';
+            skip = op === '<<<' ? 'here' : op === '<>' ? 'inout' : op.startsWith('<') ? 'in' : 'out';
             i += op.length;
         } else if (c === ' ' || c === '\t') {
             endWord();

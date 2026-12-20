@@ -1586,6 +1586,7 @@ const secretAllowed = [
     '{ echo hi; } >out.txt; git log -1',
     'coproc { git log -1; } 2>&1',
     'exec </dev/null; git log --stdin',
+    'git log --stdin <list',
     "trap 'echo done' EXIT; git log -1",
     "trap '' INT; git log -1",
 ];
@@ -1963,6 +1964,10 @@ const gitWriteBlocked = [
     ['git log -1 >>.claude/hooks/guard-bash.mjs', GIT_WRITE],
     ['git show HEAD~1:.claude/hooks/guard-bash.mjs >.claude/hooks/guard-bash.mjs', GIT_WRITE],
     ['git log -1 >notes.txt', GIT_WRITE],
+    // `<>` opens read-write, so it writes as well as reads
+    ['git log -1 1<>notes.txt', GIT_WRITE],
+    ['git log -1 <>notes.txt', GIT_WRITE],
+    ['git log -1 1<>.claude/hooks/guard-bash.mjs', GIT_WRITE],
     ['git show HEAD >notes.txt', GIT_WRITE],
     ['>notes.txt git log -1', GIT_WRITE],
     ['git log -1 >&notes.txt', GIT_WRITE],
