@@ -346,3 +346,5 @@
   prose: narrative: links to the metrics and quality pages
 ## Non-goals
   prose: narrative: non-goals
+## Status on 2026-12-20
+  prose: unchecked: a dated reading of commit counts, PR metrics, patch register and workflow run results; a snapshot left as read, so nothing could hold it to the live repository
