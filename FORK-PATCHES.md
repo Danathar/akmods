@@ -62,7 +62,7 @@ stated condition under which it should be deleted).
      scorecard" and "How it's organized", so all fork-only text stays in one block above upstream's.
   7. Upstream's one-line description under the title ("OCI images providing a set of cached kernel RPMs
      and extra kernel modules to Universal Blue images...") is replaced by a fork-specific one-liner: a
-     personal fork of `ublue-os/akmods` that feeds `zfs-aurora-complex` and publishes no images. Keep the
+     personal fork of `ublue-os/akmods` that feeds `zfs-aurora-complex` and `zfs-kinoite-complex` and publishes no images. Keep the
      fork's line on upstream sync.
 - **Deliberately *not* changed:** the `COPY --from=ghcr.io/ublue-os/...` and
   `cosign verify ... ghcr.io/ublue-os/akmods:...` examples still point at **upstream's** registry. They

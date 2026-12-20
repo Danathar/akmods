@@ -346,3 +346,5 @@
   prose: narrative: links to the metrics and quality pages
 ## Non-goals
   prose: narrative: non-goals
+## Status on 2026-12-20
+  prose: narrative: a dated reading of runs and counts at 2e3c6d0, left as read; it states what was observed then, not what the tree holds now
