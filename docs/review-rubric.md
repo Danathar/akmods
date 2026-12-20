@@ -12,7 +12,7 @@ risk tiers are in [risk-tiers.md](risk-tiers.md), and agent rules in [AGENTS.md]
    *Exception:* in a parallel agent rollout the merging session owns that file — see [multi-agent.md](multi-agent.md).
 2. **P1 intact.** `images.yaml` `akmods-base` anchor still has `org: danathar`.
 3. **P2 intact.** `Justfile` `akmods_name` still reads `.images.<version>.<flavor>.<target>.name` from `images.yaml`
-   and honours `AKMODS_IMAGE_NAME`. If it regresses, `zfs-aurora-complex` publishes under the wrong image name.
+   and honours `AKMODS_IMAGE_NAME`. If it regresses, `zfs-aurora-complex` and `zfs-kinoite-complex` publish under the wrong image name.
 4. **T1 intact.** `zfs.main.linux_experimental` is `false`. Setting it `true` to turn a red build green is a rejection
    (it hides the kernel-ceiling signal).
 5. **Signing paths untouched.** No change to `certs/`, `cosign.pub`, `KSIGN_*` / `SIGNING_SECRET` handling,
