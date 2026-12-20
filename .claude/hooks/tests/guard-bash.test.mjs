@@ -1958,6 +1958,8 @@ const gitWriteAllowed = [
     'git log -1 >/dev/fd/12',
     'git ls-files >files.txt',
     'git log -1 | head -5',
+    // an empty target names no file: bash fails on it before git runs
+    "git log -1 >''",
 ];
 const gitWriteBlocked = [
     ['git log -1 >.claude/hooks/guard-bash.mjs', GIT_WRITE],
@@ -1995,6 +1997,7 @@ const gitWriteBlocked = [
     ['git fetch >out.txt', GIT_WRITE],
     // the refusal names the way out
     ['git log -1 >notes.txt', 'Edit or Write tool'],
+    ['git log -1 >notes.txt', 'write chosen text into any file'],
     ['{ git log -1; } >notes.txt', GIT_WRITE],
     ['eval git log -1 >notes.txt', GIT_WRITE],
     ['timeout 5 git log -1 >notes.txt', GIT_WRITE],
@@ -2244,6 +2247,14 @@ test('tokenize adds an extglob reading only for a group, and a joined one only f
         [['/usr/bin/g@'], ['i'], ['t', 'diff'], ['/usr/bin/g*t', 'diff']]);
     assert.deepEqual(words("bash -c 'g@\\\n(i)t push'"),
         [['bash', '-c', 'g@\\\n(i)t push'], ['bash', '-c', 'g*t push']]);
+});
+
+// `<&3` copies descriptor 3 onto input: it is the segment's input, not a file written.
+test('tokenize reads the target of <& as input and records no write target', () => {
+    const [segment] = tokenize('cat <&3');
+    assert.deepEqual([...segment], ['cat']);
+    assert.equal(segment.stdinFrom, '3');
+    assert.deepEqual(segment.outs, []);
 });
 
 // env -S / --split-string takes the next word whole (#305); listing it as a
