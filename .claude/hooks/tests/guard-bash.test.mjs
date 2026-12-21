@@ -2022,6 +2022,11 @@ const approvedWriteAllowed = [
     'bats --formatter tap tests/unit',
     'BATS_FORMATTER=tap bats tests/unit',
     'export BATS_REPORT_FORMATTER=junit; bats tests/unit',
+    // only the four BATS_* names are bats settings: other variables, a longer
+    // name that ends in one, or one that starts with one, leave bats alone
+    'TERM=dumb bats tests/unit',
+    'MY_BATS_FORMATTER=/tmp/x bats tests/unit',
+    'BATS_FORMATTER_X=/tmp/x bats tests/unit',
 ];
 const approvedWriteBlocked = [
     ['shellcheck --version >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
@@ -2052,6 +2057,16 @@ const approvedWriteBlocked = [
     ['BATS_PARALLEL_BINARY_NAME=/tmp/x bats tests/unit', 'BATS_PARALLEL_BINARY_NAME'],
     ['export BATS_REPORT_FILENAME=notes.txt; npx --yes bats@1.11.1 tests/unit', 'BATS_REPORT_FILENAME'],
     ['export BATS_FORMATTER; bats tests/unit', 'BATS_FORMATTER'],
+    // a built-in formatter name is allowed only in the two formatter variables
+    ['BATS_REPORT_FILENAME=tap bats tests/unit', 'BATS_REPORT_FILENAME'],
+    ['BATS_PARALLEL_BINARY_NAME=tap bats tests/unit', 'BATS_PARALLEL_BINARY_NAME'],
+    // the refusal names the built-in formatters and says what each variable does
+    [
+        'BATS_FORMATTER=/tmp/x bats tests/unit',
+        '(a built-in formatter is fine: pretty, tap, tap13, junit), runs the program BATS_PARALLEL_BINARY_NAME ' +
+            'names and writes its report to the file BATS_REPORT_FILENAME names',
+    ],
+    ['npx --yes bats@1.11.1 tests/unit >notes.txt', '`npx bats@1.11.1` writing into `notes.txt`'],
 ];
 
 for (const command of [
