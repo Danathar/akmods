@@ -2003,9 +2003,60 @@ const gitWriteBlocked = [
     ['timeout 5 git log -1 >notes.txt', GIT_WRITE],
 ];
 
+// K1: so do the other pre-approved commands (#449). The shell truncates the
+// redirection target before the command starts, so even `shellcheck --version`
+// replaces the file.
+const APPROVED_WRITE = 'is pre-approved as a read-only command';
+const approvedWriteAllowed = [
+    'shellcheck fetch-kernel.sh 2>&1',
+    'shellcheck fetch-kernel.sh >/dev/null',
+    'jq . images.yaml >&2',
+    'jq . risk-config.json 2>/dev/null',
+    'yq . images.yaml 2>&1',
+    'actionlint 2>&1',
+    'just --list 2>&1',
+    'just --evaluate >/dev/null',
+    'bash -n fetch-kernel.sh 2>&1',
+    'npx --yes bats@1.11.1 tests/unit 2>&1',
+    'bats tests/unit 2>&1',
+    'bats --formatter tap tests/unit',
+    'BATS_FORMATTER=tap bats tests/unit',
+    'export BATS_REPORT_FORMATTER=junit; bats tests/unit',
+];
+const approvedWriteBlocked = [
+    ['shellcheck --version >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
+    ['shellcheck --version >notes.txt', APPROVED_WRITE],
+    ['shellcheck fetch-kernel.sh 2>&1 >notes.txt', APPROVED_WRITE],
+    ["jq -n '\"x\"' >.claude/hooks/guard-bash.mjs", APPROVED_WRITE],
+    ["jq -n '\"x\"' >notes.txt", APPROVED_WRITE],
+    ["yq -n '\"x\"' >.claude/hooks/guard-bash.mjs", APPROVED_WRITE],
+    ['actionlint -version >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
+    ['just --evaluate >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
+    ['just --list >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
+    ['just --dry-run build >notes.txt', APPROVED_WRITE],
+    ['npx --yes bats@1.11.1 tests/unit >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
+    ['bats --version >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
+    ['bash -n fetch-kernel.sh >notes.txt', APPROVED_WRITE],
+    ['bash -n -c true >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
+    ['bash -nc true >notes.txt', APPROVED_WRITE],
+    ['timeout 5 jq -n 1 >notes.txt', APPROVED_WRITE],
+    ['{ jq -n 1; } >notes.txt', APPROVED_WRITE],
+    ['jq -n 1 >notes.txt', 'Edit or Write tool'],
+    // the BATS_* variables do what the matching options do
+    ['BATS_FORMATTER=/tmp/x bats tests/unit', 'BATS_FORMATTER'],
+    ['export BATS_FORMATTER=/tmp/x; bats tests/unit', 'BATS_FORMATTER'],
+    ['BATS_FORMATTER=/tmp/x npx --yes bats@1.11.1 tests/unit', 'BATS_FORMATTER'],
+    ['BATS_REPORT_FORMATTER=/tmp/x bats tests/unit', 'BATS_REPORT_FORMATTER'],
+    ['BATS_REPORT_FILENAME=.claude/hooks/guard-bash.mjs bats --report-formatter tap tests/unit', 'BATS_REPORT_FILENAME'],
+    ['BATS_REPORT_FILENAME=.claude/hooks/guard-bash.mjs npx --yes bats@1.11.1 tests/unit --report-formatter tap', 'BATS_REPORT_FILENAME'],
+    ['BATS_PARALLEL_BINARY_NAME=/tmp/x bats tests/unit', 'BATS_PARALLEL_BINARY_NAME'],
+    ['export BATS_REPORT_FILENAME=notes.txt; npx --yes bats@1.11.1 tests/unit', 'BATS_REPORT_FILENAME'],
+    ['export BATS_FORMATTER; bats tests/unit', 'BATS_FORMATTER'],
+];
+
 for (const command of [
     ...allowed, ...secretAllowed, ...outsideAllowed, ...protectedAllowed, ...gitConfigAllowed, ...checkSourcedAllowed,
-    ...callRedirectAllowed, ...gitWriteAllowed,
+    ...callRedirectAllowed, ...gitWriteAllowed, ...approvedWriteAllowed,
 ]) {
     test(`allows: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
@@ -2015,7 +2066,7 @@ for (const command of [
 
 for (const [command, fragment] of [
     ...blocked, ...secretBlocked, ...outsideBlocked, ...protectedBlocked, ...gitConfigBlocked, ...checkSourcedBlocked,
-    ...xargsPrinterBlocked, ...callRedirectBlocked, ...gitWriteBlocked,
+    ...xargsPrinterBlocked, ...callRedirectBlocked, ...gitWriteBlocked, ...approvedWriteBlocked,
 ]) {
     test(`blocks: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);

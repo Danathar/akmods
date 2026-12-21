@@ -130,7 +130,13 @@
 //       turns the integration off, is fine); yq -i/--inplace, -s/--split-exp,
 //       --split-exp-file and --security-enable-system-operator; bats (also
 //       through npx) -F/--formatter or --report-formatter naming anything but
-//       a built-in formatter, and --parallel-binary-name.
+//       a built-in formatter, and --parallel-binary-name; the BATS_FORMATTER,
+//       BATS_REPORT_FORMATTER, BATS_REPORT_FILENAME and BATS_PARALLEL_BINARY_NAME
+//       variables, in front of bats or npx bats or exported earlier, on the same terms.
+//       A redirection that writes a file on any pre-approved command (shellcheck,
+//       jq, yq, actionlint, bats, `bash -n`, `just --list` and the other read
+//       forms of just; git is covered by K1 below): `shellcheck --version >FILE`
+//       empties FILE before shellcheck starts (#449).
 //   Working directory
 //   C1  just, `node --test` and bats (also through npx) when the working
 //       directory may differ from the checkout root: `cd`, `pushd` or `popd`
@@ -1891,13 +1897,34 @@ function checkBats(args) {
     return null;
 }
 
+// bats reads these from the environment as it reads -F/--formatter, --report-formatter and
+// --parallel-binary-name: a formatter path is a program it runs, a report file is a file it writes.
+const BATS_ENV = /^BATS_(?:FORMATTER|REPORT_FORMATTER|REPORT_FILENAME|PARALLEL_BINARY_NAME)\+?$/;
+
+/** bats: a variable that names a formatter or parallel program, or the file the report goes to, is the option's own risk. */
+function checkBatsEnv(env = {}) {
+    for (const [key, value] of Object.entries(env)) {
+        if (!BATS_ENV.test(key)) continue;
+        const formatter = key === 'BATS_FORMATTER' || key === 'BATS_REPORT_FORMATTER';
+        if (formatter && typeof value === 'string' && BATS_FORMATTERS.has(value)) continue;
+        return block(
+            `Blocked: \`${key}\` set for bats; bats runs the program a formatter variable names (a built-in formatter ` +
+                `is fine: ${[...BATS_FORMATTERS].join(', ')}), runs the program BATS_PARALLEL_BINARY_NAME names and ` +
+                'writes its report to the file BATS_REPORT_FILENAME names, which can replace this hook.'
+        );
+    }
+    return null;
+}
+
 /** npx: check the bats command line when npx runs bats (and C1 when the directory may have changed). */
-function checkNpx(args, moved = false, stdinFrom = undefined) {
+function checkNpx(args, moved = false, stdinFrom = undefined, env = {}, outs = []) {
     const at = args.findIndex((a) => /^bats(@[^/\s]*)?$/.test(a));
     if (at === -1) return null;
     return (
+        checkBatsEnv(env) ??
         checkBats(args.slice(at + 1)) ??
         checkSecretRead('bats', args.slice(at + 1), stdinFrom) ??
+        checkApprovedFileWrite(`npx ${args[at]}`, outs) ??
         (moved ? refuseMovedCwd(`npx ${args[at]}`) : null)
     );
 }
@@ -2470,6 +2497,25 @@ function checkGitFileWrite(args, outs = []) {
     );
 }
 
+/**
+ * K1: the other pre-approved commands write no file either (#449). `jq -n '"x"'`
+ * and `yq -n '"x"'` print any text, and the shell truncates a redirection target
+ * before the command starts, so `shellcheck --version >.claude/hooks/guard-bash.mjs`
+ * empties this hook with no prompt. Same descriptor and device exemptions as git.
+ */
+function checkApprovedFileWrite(what, outs = []) {
+    const out = outs.find((o) => o !== '' && !NO_FILE_TARGET.test(o));
+    if (out === undefined) return null;
+    return block(
+        `Blocked: \`${what}\` writing into \`${out}\`. ${what} is pre-approved as a read-only command, and ` +
+            'a redirection would let it write into any file (this hook included) with no prompt. ' +
+            'Read the output directly, or write the file with the Edit or Write tool.'
+    );
+}
+
+// Pre-approved `just` forms (`Bash(just --list:*)` and the like) start with one of these.
+const APPROVED_JUST = new Set(['--list', '--evaluate', '--dry-run', '--show', '--summary']);
+
 /** Index of the shell's leading `-c` option, or -1: a shell stops reading options at its first operand or `--`. */
 function leadingCIndex(args) {
     for (let i = 0; i < args.length; i++) {
@@ -2838,7 +2884,7 @@ function checkSegment(words, state) {
             // `export NAME+=value` appends: it is kept as `NAME+`, which riskyEnv() reads as NAME.
             const name = eq === -1 ? a : a.slice(0, eq);
             const watched = name.replace(/\+$/, '');
-            if (/^(GIT_CONFIG_|GIT_SSH)/i.test(watched) || WATCHED_ENV.test(watched) || JUST_ENV.test(watched)) {
+            if (/^(GIT_CONFIG_|GIT_SSH)/i.test(watched) || WATCHED_ENV.test(watched) || JUST_ENV.test(watched) || BATS_ENV.test(name)) {
                 (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
             }
         }
@@ -2941,7 +2987,14 @@ function checkSegment(words, state) {
                 if (r) return r;
             }
             // A -c after the first operand is only a positional parameter: the operand is the script file.
-            if (leadingCIndex(args) !== -1) return null;
+            if (leadingCIndex(args) !== -1) {
+                // K1: `bash -n -c SCRIPT >FILE` still matches the pre-approved `bash -n`, so it writes no file either.
+                if (cmd === 'bash' && args.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a))) {
+                    const written = checkApprovedFileWrite('bash -n', words.outs);
+                    if (written) return written;
+                }
+                return null;
+            }
         }
         // S1: without -c the shell reads its script from an operand, an option's
         // file (--rcfile) or stdin, and prints each line it cannot parse
@@ -2955,6 +3008,9 @@ function checkSegment(words, state) {
         if (syntaxOnly) {
             const outside = checkOutsideRead(`${cmd} -n`, args, stdinFrom, moved || state.cwdMoved, left || state.cwdLeft);
             if (outside) return outside;
+            // K1: `bash -n` is pre-approved as a parse-only check, so it writes no file either.
+            const written = cmd === 'bash' ? checkApprovedFileWrite('bash -n', words.outs) : null;
+            if (written) return written;
         }
         const target = args.find(isHostScript);
         if (!syntaxOnly && target !== undefined) return blockHostScript(`\`${cmd} ${target}\``);
@@ -3005,7 +3061,13 @@ function checkSegment(words, state) {
     if (DNF.has(cmd)) return checkDnf(cmd, args);
     if (cmd === 'rpm') return checkRpm(args);
     if (cmd === 'rpm-ostree' || cmd === 'bootc' || cmd === 'pkcon') return checkImageTool(cmd, args);
-    if (cmd === 'just') return checkJust(args, { ...(state.exportedEnv ?? {}), ...inlineEnv }) ?? (moved ? refuseMovedCwd('just') : null);
+    if (cmd === 'just') {
+        return (
+            checkJust(args, { ...(state.exportedEnv ?? {}), ...inlineEnv }) ??
+            (APPROVED_JUST.has(args[0]) ? checkApprovedFileWrite(`just ${args[0]}`, words.outs) : null) ??
+            (moved ? refuseMovedCwd('just') : null)
+        );
+    }
     if (cmd === 'systemd-run' || cmd === 'flatpak-spawn' || cmd === 'bwrap') {
         // They run a command outside this shell's folder and environment,
         // whatever options they are given (systemd-run starts it in the home
@@ -3030,20 +3092,37 @@ function checkSegment(words, state) {
     if (cmd === 'skopeo') return checkSkopeo(args);
     // S1: each of these prints lines of the files it is given.
     const printsFiles = (filter = false) => checkSecretRead(cmd, args, stdinFrom, filter);
-    if (cmd === 'actionlint') return checkActionlint(args) ?? printsFiles();
-    if (cmd === 'yq') return checkYq(args) ?? printsFiles(true);
-    if (cmd === 'bats') return checkBats(args) ?? printsFiles() ?? (moved ? refuseMovedCwd('bats') : null);
-    if (cmd === 'npx') return checkNpx(args, moved, stdinFrom);
+    // K1: and each is pre-approved as read-only, so none of them writes a file (#449).
+    const batsEnv = { ...(state.exportedEnv ?? {}), ...inlineEnv };
+    if (cmd === 'actionlint') return checkActionlint(args) ?? printsFiles() ?? checkApprovedFileWrite(cmd, words.outs);
+    if (cmd === 'yq') return checkYq(args) ?? printsFiles(true) ?? checkApprovedFileWrite(cmd, words.outs);
+    if (cmd === 'bats') {
+        return (
+            checkBatsEnv(batsEnv) ??
+            checkBats(args) ??
+            printsFiles() ??
+            checkApprovedFileWrite(cmd, words.outs) ??
+            (moved ? refuseMovedCwd('bats') : null)
+        );
+    }
+    if (cmd === 'npx') return checkNpx(args, moved, stdinFrom, batsEnv, words.outs);
     // S1: shellcheck quotes each line it reports on, so it reads only files inside the checkout.
     if (cmd === 'shellcheck') {
         return (
             printsFiles() ??
             checkOutsideRead(cmd, args, stdinFrom, moved || state.cwdMoved, left || state.cwdLeft) ??
             checkCheckSourced(args) ??
+            checkApprovedFileWrite(cmd, words.outs) ??
             checkUnlistedProgram(w, inlineEnv, nested)
         );
     }
-    if (SECRET_PRINTERS.has(cmd)) return printsFiles(cmd === 'jq') ?? checkUnlistedProgram(w, inlineEnv, nested);
+    if (SECRET_PRINTERS.has(cmd)) {
+        return (
+            printsFiles(cmd === 'jq') ??
+            (cmd === 'jq' ? checkApprovedFileWrite(cmd, words.outs) : null) ??
+            checkUnlistedProgram(w, inlineEnv, nested)
+        );
+    }
     return checkUnlistedProgram(w, inlineEnv, nested);
 }
 

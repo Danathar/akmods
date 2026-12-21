@@ -161,7 +161,10 @@ Writes and host safety:
   commands other than read-only queries; `cosign` other than verification; and
   `skopeo` other than `inspect` and `list-tags`.
 - **Pre-approved tools:** options that make `node --test`, `actionlint`, `yq`,
-  `bats` or `bash -n` run other code or write files.
+  `bats` or `bash -n` run other code or write files, and the `BATS_FORMATTER`,
+  `BATS_REPORT_FORMATTER`, `BATS_REPORT_FILENAME` and `BATS_PARALLEL_BINARY_NAME`
+  variables, in front of `bats` or `npx bats` or exported earlier in the same
+  command line, which do the same as the options (a built-in formatter passes).
 - **Secret files:** `jq`, `yq`, `shellcheck`, `actionlint` and `bats`, a shell
   run without `-c` (the pre-approved `bash -n`), and `git diff`, with an
   operand, an `--option=VALUE` value or a `<` stdin file that names a file that
@@ -226,6 +229,14 @@ Writes and host safety:
   runs before every later Bash call. A redirection after a group, on `eval` or
   on a shell function call counts as above. Only a descriptor copy (`2>&1`),
   `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty` and `/dev/fd/N` pass.
+- **Any file written by another pre-approved command:** `shellcheck`, `jq`,
+  `yq`, `actionlint`, `bats` (also through `npx`), `bash -n` and the read forms
+  of `just` (`--list`, `--evaluate`, `--dry-run`, `--show`, `--summary`) are
+  pre-approved as read-only too, and `jq -n '"x"'` prints any text, so the same
+  redirection rule applies to them (`shellcheck --version >.claude/hooks/guard-bash.mjs`,
+  `jq -n '"x"' >notes.txt`, `just --list >.claude/hooks/guard-bash.mjs`). The shell
+  empties the target before the command starts, so even a command that prints
+  nothing replaces the file.
 
 Git commands that could run a program, or read or write a file:
 
