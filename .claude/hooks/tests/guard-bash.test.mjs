@@ -2037,6 +2037,8 @@ const approvedWriteBlocked = [
     ['npx --yes bats@1.11.1 tests/unit >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
     ['bats --version >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
     ['bash -n fetch-kernel.sh >notes.txt', APPROVED_WRITE],
+    ['bash -n -c true >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
+    ['bash -nc true >notes.txt', APPROVED_WRITE],
     ['timeout 5 jq -n 1 >notes.txt', APPROVED_WRITE],
     ['{ jq -n 1; } >notes.txt', APPROVED_WRITE],
     ['jq -n 1 >notes.txt', 'Edit or Write tool'],

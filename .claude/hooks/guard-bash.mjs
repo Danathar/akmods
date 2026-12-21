@@ -2987,7 +2987,14 @@ function checkSegment(words, state) {
                 if (r) return r;
             }
             // A -c after the first operand is only a positional parameter: the operand is the script file.
-            if (leadingCIndex(args) !== -1) return null;
+            if (leadingCIndex(args) !== -1) {
+                // K1: `bash -n -c SCRIPT >FILE` still matches the pre-approved `bash -n`, so it writes no file either.
+                if (cmd === 'bash' && args.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a))) {
+                    const written = checkApprovedFileWrite('bash -n', words.outs);
+                    if (written) return written;
+                }
+                return null;
+            }
         }
         // S1: without -c the shell reads its script from an operand, an option's
         // file (--rcfile) or stdin, and prints each line it cannot parse
