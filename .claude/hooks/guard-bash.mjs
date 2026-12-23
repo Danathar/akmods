@@ -57,9 +57,11 @@
 //       clone/ls-remote -u on git fetch|pull|clone|ls-remote|archive, which
 //       run the named program; `-c protocol.*` (protocol.ext.allow=always);
 //       GIT_* / PAGER / EDITOR variables other than identity and no-op pagers,
-//       also exported by `declare -x`/`typeset -x` or set by a plain
-//       assignment while `set -a` / `set -o allexport` is on (`set +a` later
-//       does not undo the export).
+//       also exported by `declare -x`/`typeset -x`, or assigned by any form
+//       (plain statement, declare, readonly, read, printf -v, for) once the
+//       command text turns allexport on anywhere (`set -a`, `set -o allexport`,
+//       `shopt -so allexport`, `bash -a`; `set +a` does not undo the export and
+//       the order in the text does not matter).
 //   T4  git, node, a shell, or a program S1 reads (jq, yq, shellcheck,
 //       actionlint, bats, checkbashisms, shfmt) run through xargs (run-time
 //       arguments: `echo ~/.pypirc | xargs shellcheck`, `xargs -a list shellcheck`).
@@ -2672,23 +2674,22 @@ function exportIsWatched(name) {
 }
 
 /**
- * T3: follow the allexport option through the arguments of one `set`. `-a`, `-o allexport` and a short
- * cluster holding either (`-ea`, `-eo allexport`) turn it on, and `+a` / `+o allexport` turn it off. While
- * it is on, a plain `NAME=value` statement exports NAME as `export NAME=value` does; a variable set while
- * it was on stays exported after `set +a`, since the export is kept on the state.
+ * T3: whether the command text turns allexport on anywhere: `set -a`, `set -o allexport`, a cluster such as
+ * `set -ea`, `shopt -so allexport`, a nested shell started with `-a` (`bash -a -c ...`) or with `-o allexport`,
+ * also inside quotes or eval text. Bash exports on run order, not text order (a function body defined before
+ * `set -a`, a loop iteration before it), and `set +a` does not take an export back, so once the text turns it
+ * on anywhere every watched assignment in the command counts as exported. A word that only looks like the
+ * option (`bash x.sh -a`) refuses more, never less.
  */
-function trackAllexport(args, state) {
-    for (let i = 0; i < args.length; i++) {
-        if (args[i] === '--') break;
-        const m = /^([-+])([A-Za-z]+)$/.exec(args[i]);
-        if (!m) continue;
-        const on = m[1] === '-';
-        if (m[2].includes('a')) state.allexport = on;
-        if (m[2].includes('o') && args[i + 1] === 'allexport') {
-            state.allexport = on;
-            i++;
-        }
-    }
+const ALLEXPORT_TEXT = /(?<![\w-])(?:set|shopt|(?:ba|da|z|k|a)?sh|env)\b[^;&|\n]*?\s[-+][A-Za-z]*a|allexport/;
+function mentionsAllexport(command) {
+    return ALLEXPORT_TEXT.test(command);
+}
+
+/** The variable a `read`/`printf -v`/`for`-style operand assigns: its name without a subscript, or null for an option. */
+function assignedVariable(operand) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(operand);
+    return m ? m[1] : null;
 }
 
 /** The cwdMoved value for write checks: 'hooks' once the shell may sit in .git/hooks. */
@@ -2891,8 +2892,6 @@ function checkSegment(words, state) {
     // A directory change (env -C) carries into it.
     const nested = (extra = {}) => Object.assign(Object.create(state), moved ? { cwdMoved: true, cwdLeft: left } : {}, extra);
 
-    // T3: `set -a` (`set -o allexport`) exports every later assignment; `set +a` stops that for later ones only.
-    if (cmd === 'set') trackAllexport(args, state);
     // T6: `export -n NAME` and `declare +x NAME` un-export NAME, and an operand
     // that assigns (`declare GIT_CONFIG_COUNT=0`, `readonly ...`) overwrites it.
     // An export (`export NAME=`, `declare -x NAME=`) is recorded below instead,
@@ -2959,14 +2958,27 @@ function checkSegment(words, state) {
             if (s) return s;
         }
     }
+    // T3: under allexport `read`, `printf -v`, `for`, `mapfile`, `getopts` and the like export what they assign too.
+    if (state.allexport) {
+        for (const name of assignedNames(cmd, args)) {
+            const v = assignedVariable(name);
+            if (v !== null && exportIsWatched(v)) (state.exportedEnv ??= {})[v] = null;
+        }
+    }
     // `unset GIT_CONFIG_COUNT` removes the settings env for every later command,
     // and so do `unset ${!GIT_CONFIG@}` and `v=GIT_CONFIG_COUNT; unset $v`.
     if (cmd === 'unset') {
         const name = args.find(removesSettingsEnv);
         if (name !== undefined) return blockSettingsEnvRemoval(`unset ${name}`);
     }
-    if (cmd === 'export' || ((cmd === 'declare' || cmd === 'typeset') && args.some((a) => /^-[a-zA-Z]*x/.test(a)))) {
+    if (
+        cmd === 'export' ||
+        ((cmd === 'declare' || cmd === 'typeset') && args.some((a) => /^-[a-zA-Z]*x/.test(a))) ||
+        // T3: under allexport every one of these exports what it assigns, `-x` or not.
+        (state.allexport && ['declare', 'typeset', 'local', 'readonly'].includes(cmd))
+    ) {
         for (const a of args) {
+            if (a.startsWith('-') || a.startsWith('+')) continue;
             if (a.startsWith('GH_REPO=')) state.exportedGhRepo = a.slice(8);
             if (a.startsWith('GH_REPO+=')) state.exportedGhRepo = (state.exportedGhRepo ?? '') + a.slice(9);
             // (PATH is not tracked: this repository has no stub exemption.)
@@ -3223,6 +3235,8 @@ export function checkCommand(command, state = {}) {
     // `( cd DIR && ... )` ends at the `)` but is not tracked as a scope: fail
     // closed rather than follow subshell nesting and execution order.
     const segments = tokenize(command);
+    // T3: allexport anywhere in the text counts for all of it (and for any nested text, which inherits the state).
+    if (!state.allexport && mentionsAllexport(command)) state.allexport = true;
     // A redirection on the eval that runs this text applies to every command in it.
     if (state.carriedRedirects) for (const words of segments) attachRedirects(words, state.carriedRedirects);
     // The functions the line defines (also inside eval text, which runs in this

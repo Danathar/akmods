@@ -258,9 +258,12 @@ Git commands that could run a program, or read or write a file:
   makes git run a program, read other configuration or redirect a push.
 - **Environment:** a `GIT_*`, pager or editor variable such as
   `GIT_EXTERNAL_DIFF`, in front of git or exported earlier in the same command
-  line (`export` and `declare -x` or `typeset -x` do that, and so does a plain
-  assignment while `set -a`, `set -o allexport` or a cluster such as `set -ea`
-  is on; `set +a` afterwards does not take the export back). Commit identity,
+  line (`export` and `declare -x` or `typeset -x` do that, and so does any
+  assignment (a plain statement, `declare`, `readonly`, `read`, `printf -v`,
+  `for`) once the line turns allexport on anywhere: `set -a`, `set -o
+  allexport`, a cluster such as `set -ea`, `shopt -so allexport` or `bash -a`.
+  The order on the line does not matter and `set +a` does not take the export
+  back). Commit identity,
   a few harmless switches, and a pager or editor set to a no-op such as `cat`
   pass.
 - **Removing the settings environment:** `.claude/settings.json` sets
