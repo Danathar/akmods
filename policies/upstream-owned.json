@@ -3,6 +3,7 @@
     "globs": [
         ".github/workflows/build-akmods-*.yml",
         ".github/workflows/cleanup.yml",
+        ".github/workflows/codeql.yml",
         ".github/workflows/reusable-*.yml",
         ".github/workflows/scorecard.yml",
         ".github/scripts/**",

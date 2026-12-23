@@ -94,6 +94,8 @@ Load-bearing patches P1 (`org: danathar`), P2 (`AKMODS_IMAGE_NAME` / name from
   [branch-protection.md](../branch-protection.md).
 - Upstream's `scorecard.yml` holds `security-events: write` and
   `id-token: write` to upload its results.
+- Upstream's `codeql.yml` holds `security-events: write` to upload its
+  CodeQL results.
 - Fork-local jobs that write: `claude.yml` and `ai-fix.yml` hold
   `contents: write`, `issues: write` and `pull-requests: write`, and run only
   when a maintainer asks; `labeler.yml` holds `pull-requests: write`;

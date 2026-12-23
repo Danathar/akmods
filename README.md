@@ -197,8 +197,6 @@ To apply the pin:
 
 Downstream stable images keep the older kernel until the pin is cleared. That is intentional: operations continue, but new kernel CVEs in the unpinned CoreOS kernel wait.
 
-A `coreos-stable` ZFS job that fails for this unsupported-kernel reason prints a pointer to this section.
-
 ### CoreOS kernel floor
 
 Use `coreos_kernel_floor` in the `Justfile` when Fedora has a security fix that
@@ -211,6 +209,8 @@ we build. If `coreos_stable_kernel_pin` is set, it can't be lower than the floor
 
 The floor has no effect once a stream reaches it. Set it back to `''` once both
 streams ship the fixed kernel or newer.
+
+A `coreos-stable` ZFS job that fails for this unsupported-kernel reason prints a pointer to this section.
 
 ## Usage
 

@@ -33,6 +33,7 @@ const NOT_A_SIGNAL = new Map([
 
 // Job rows whose first action is reading something, not running a command.
 const FIRST_ACTION_NOT_A_COMMAND = new Map([
+    ['Analyze GitHub Actions', 'CodeQL actions run no command; the alert is in code scanning'],
     ['Coverage gate', 'the fix is adding tests'],
     ['Mutation check on changed lines (advisory)', 'the step summary lists the survivors; the section below gives the command'],
     ['policy-check', 'the check message names the policy'],
