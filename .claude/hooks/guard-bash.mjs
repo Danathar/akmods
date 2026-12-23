@@ -56,7 +56,10 @@
 //       --upload-pack (and its abbreviations such as --upl), --exec and
 //       clone/ls-remote -u on git fetch|pull|clone|ls-remote|archive, which
 //       run the named program; `-c protocol.*` (protocol.ext.allow=always);
-//       GIT_* / PAGER / EDITOR variables other than identity and no-op pagers.
+//       GIT_* / PAGER / EDITOR variables other than identity and no-op pagers,
+//       also exported by `declare -x`/`typeset -x` or set by a plain
+//       assignment while `set -a` / `set -o allexport` is on (`set +a` later
+//       does not undo the export).
 //   T4  git, node, a shell, or a program S1 reads (jq, yq, shellcheck,
 //       actionlint, bats, checkbashisms, shfmt) run through xargs (run-time
 //       arguments: `echo ~/.pypirc | xargs shellcheck`, `xargs -a list shellcheck`).
@@ -2662,6 +2665,32 @@ function checkUnlistedProgram(w, inlineEnv, state) {
     return null;
 }
 
+/** Whether an exported variable is one a later git, node, just or bats reads as a risk (`NAME+` is `NAME+=`). */
+function exportIsWatched(name) {
+    const watched = name.replace(/\+$/, '');
+    return /^(GIT_CONFIG_|GIT_SSH)/i.test(watched) || WATCHED_ENV.test(watched) || JUST_ENV.test(watched) || BATS_ENV.test(name);
+}
+
+/**
+ * T3: follow the allexport option through the arguments of one `set`. `-a`, `-o allexport` and a short
+ * cluster holding either (`-ea`, `-eo allexport`) turn it on, and `+a` / `+o allexport` turn it off. While
+ * it is on, a plain `NAME=value` statement exports NAME as `export NAME=value` does; a variable set while
+ * it was on stays exported after `set +a`, since the export is kept on the state.
+ */
+function trackAllexport(args, state) {
+    for (let i = 0; i < args.length; i++) {
+        if (args[i] === '--') break;
+        const m = /^([-+])([A-Za-z]+)$/.exec(args[i]);
+        if (!m) continue;
+        const on = m[1] === '-';
+        if (m[2].includes('a')) state.allexport = on;
+        if (m[2].includes('o') && args[i + 1] === 'allexport') {
+            state.allexport = on;
+            i++;
+        }
+    }
+}
+
 /** The cwdMoved value for write checks: 'hooks' once the shell may sit in .git/hooks. */
 function movedKind(state, moved) {
     return state.cwdInHooks ? 'hooks' : moved || Boolean(state.cwdMoved);
@@ -2703,6 +2732,12 @@ function checkSegment(words, state) {
             if (reach !== undefined) return blockConfigReach(`${reach}=${inlineEnv[reach]}`);
             const opts = Object.keys(inlineEnv).find((k) => SHELLCHECK_ENV.test(k));
             if (opts !== undefined) return blockShellcheckEnv(`${opts}=${inlineEnv[opts]}`);
+            // T3: under `set -a` a plain assignment is exported as `export` does, so it is recorded the same way.
+            if (state.allexport) {
+                for (const [name, value] of Object.entries(inlineEnv)) {
+                    if (exportIsWatched(name)) (state.exportedEnv ??= {})[name] = value;
+                }
+            }
             return null;
         }
         // A name the shell builds (#171): braces are refused, since the words
@@ -2856,6 +2891,8 @@ function checkSegment(words, state) {
     // A directory change (env -C) carries into it.
     const nested = (extra = {}) => Object.assign(Object.create(state), moved ? { cwdMoved: true, cwdLeft: left } : {}, extra);
 
+    // T3: `set -a` (`set -o allexport`) exports every later assignment; `set +a` stops that for later ones only.
+    if (cmd === 'set') trackAllexport(args, state);
     // T6: `export -n NAME` and `declare +x NAME` un-export NAME, and an operand
     // that assigns (`declare GIT_CONFIG_COUNT=0`, `readonly ...`) overwrites it.
     // An export (`export NAME=`, `declare -x NAME=`) is recorded below instead,
@@ -2937,10 +2974,7 @@ function checkSegment(words, state) {
             const eq = a.indexOf('=');
             // `export NAME+=value` appends: it is kept as `NAME+`, which riskyEnv() reads as NAME.
             const name = eq === -1 ? a : a.slice(0, eq);
-            const watched = name.replace(/\+$/, '');
-            if (/^(GIT_CONFIG_|GIT_SSH)/i.test(watched) || WATCHED_ENV.test(watched) || JUST_ENV.test(watched) || BATS_ENV.test(name)) {
-                (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
-            }
+            if (exportIsWatched(name)) (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
         }
         return null;
     }

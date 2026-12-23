@@ -258,8 +258,11 @@ Git commands that could run a program, or read or write a file:
   makes git run a program, read other configuration or redirect a push.
 - **Environment:** a `GIT_*`, pager or editor variable such as
   `GIT_EXTERNAL_DIFF`, in front of git or exported earlier in the same command
-  line. Commit identity, a few harmless switches, and a pager or editor set to
-  a no-op such as `cat` pass.
+  line (`export` and `declare -x` or `typeset -x` do that, and so does a plain
+  assignment while `set -a`, `set -o allexport` or a cluster such as `set -ea`
+  is on; `set +a` afterwards does not take the export back). Commit identity,
+  a few harmless switches, and a pager or editor set to a no-op such as `cat`
+  pass.
 - **Removing the settings environment:** `.claude/settings.json` sets
   `safe.bareRepository=explicit` through `GIT_CONFIG_*` variables. Refused:
   `unset`, `export -n`, `declare +x` (also `typeset` and `local`) or `env -u`
