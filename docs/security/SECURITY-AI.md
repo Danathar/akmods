@@ -161,10 +161,14 @@ Writes and host safety:
   commands other than read-only queries; `cosign` other than verification; and
   `skopeo` other than `inspect` and `list-tags`.
 - **Pre-approved tools:** options that make `node --test`, `actionlint`, `yq`,
-  `bats` or `bash -n` run other code or write files, and the `BATS_FORMATTER`,
-  `BATS_REPORT_FORMATTER`, `BATS_REPORT_FILENAME` and `BATS_PARALLEL_BINARY_NAME`
-  variables, in front of `bats` or `npx bats` or exported earlier in the same
-  command line, which do the same as the options (a built-in formatter passes).
+  `bats` or `bash -n` run other code or write files; a `bats` test file or
+  `--setup-suite-file` that may lie outside the checkout (bats runs the top
+  level of each), and an `-o`/`--output` or `--gather-test-outputs-in` folder
+  that may lie outside it (`-o tests/out` passes); and the `BATS_FORMATTER`,
+  `BATS_REPORT_FORMATTER`, `BATS_REPORT_FILENAME`, `BATS_REPORT_OUTPUT_DIR` and
+  `BATS_PARALLEL_BINARY_NAME` variables, in front of `bats` or `npx bats` or
+  exported earlier in the same command line, which do the same as the options
+  (a built-in formatter passes).
 - **Secret files:** `jq`, `yq`, `shellcheck`, `actionlint` and `bats`, a shell
   run without `-c` (the pre-approved `bash -n`), and `git diff`, with an
   operand, an `--option=VALUE` value or a `<` stdin file that names a file that

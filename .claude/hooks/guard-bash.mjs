@@ -130,9 +130,13 @@
 //       turns the integration off, is fine); yq -i/--inplace, -s/--split-exp,
 //       --split-exp-file and --security-enable-system-operator; bats (also
 //       through npx) -F/--formatter or --report-formatter naming anything but
-//       a built-in formatter, and --parallel-binary-name; the BATS_FORMATTER,
-//       BATS_REPORT_FORMATTER, BATS_REPORT_FILENAME and BATS_PARALLEL_BINARY_NAME
-//       variables, in front of bats or npx bats or exported earlier, on the same terms.
+//       a built-in formatter, --parallel-binary-name, a file operand or
+//       --setup-suite-file value that may lie outside the checkout (bats sources
+//       it), and an -o/--output or --gather-test-outputs-in folder that may lie
+//       outside it (bats writes there; `-o tests/out` is fine); the
+//       BATS_FORMATTER, BATS_REPORT_FORMATTER, BATS_REPORT_FILENAME,
+//       BATS_REPORT_OUTPUT_DIR and BATS_PARALLEL_BINARY_NAME variables, in front
+//       of bats or npx bats or exported earlier, on the same terms.
 //       A redirection that writes a file on any pre-approved command (shellcheck,
 //       jq, yq, actionlint, bats, `bash -n`, `just --list` and the other read
 //       forms of just; git is covered by K1 below): `shellcheck --version >FILE`
@@ -1899,9 +1903,10 @@ function checkBats(args) {
 
 // bats reads these from the environment as it reads -F/--formatter, --report-formatter and
 // --parallel-binary-name: a formatter path is a program it runs, a report file is a file it writes.
-const BATS_ENV = /^BATS_(?:FORMATTER|REPORT_FORMATTER|REPORT_FILENAME|PARALLEL_BINARY_NAME)\+?$/;
+// BATS_REPORT_OUTPUT_DIR is the folder -o/--output names: report files go there.
+const BATS_ENV = /^BATS_(?:FORMATTER|REPORT_FORMATTER|REPORT_FILENAME|REPORT_OUTPUT_DIR|PARALLEL_BINARY_NAME)\+?$/;
 
-/** bats: a variable that names a formatter or parallel program, or the file the report goes to, is the option's own risk. */
+/** bats: a variable that names a formatter or parallel program, or the file or folder the report goes to, is the option's own risk. */
 function checkBatsEnv(env = {}) {
     for (const [key, value] of Object.entries(env)) {
         if (!BATS_ENV.test(key)) continue;
@@ -1910,7 +1915,55 @@ function checkBatsEnv(env = {}) {
         return block(
             `Blocked: \`${key}\` set for bats; bats runs the program a formatter variable names (a built-in formatter ` +
                 `is fine: ${[...BATS_FORMATTERS].join(', ')}), runs the program BATS_PARALLEL_BINARY_NAME names and ` +
-                'writes its report to the file BATS_REPORT_FILENAME names, which can replace this hook.'
+                'writes its report to the file BATS_REPORT_FILENAME names, which can replace this hook, in the ' +
+                'folder BATS_REPORT_OUTPUT_DIR names, which can lie outside this checkout.'
+        );
+    }
+    return null;
+}
+
+// bats options whose value is a file it sources (--setup-suite-file) or a
+// folder it writes into (-o/--output for report files,
+// --gather-test-outputs-in for each test's output).
+const BATS_SOURCED_OPTION = '--setup-suite-file';
+const BATS_OUTPUT_LONG = new Set(['--output', '--gather-test-outputs-in']);
+
+/**
+ * bats: the file operands and the --setup-suite-file value are files bats
+ * sources, and the -o/--output and --gather-test-outputs-in values are
+ * folders it writes into. Each must stay inside the checkout: an absolute
+ * path elsewhere, a `..` that climbs out, `~` or a `$VAR` folder runs a file
+ * from outside or writes files anywhere the user can. Read as checkBats()
+ * reads the words; the `--name=value` spellings bats rejects today are
+ * checked too, in case a later release accepts them. Relative words are read
+ * from the checkout root: after a directory change C1 refuses bats anyway.
+ */
+function checkBatsOutside(args) {
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        let word;
+        let writes = false;
+        if (BATS_VALUE_LONG.has(a) || BATS_VALUE_SHORT.test(a)) {
+            // No long value option ends in `o`, so this is -o or a pack that ends in it.
+            writes = BATS_OUTPUT_LONG.has(a) || a.endsWith('o');
+            if (writes || a === BATS_SOURCED_OPTION) word = args[i + 1];
+            i++;
+        } else if (!a.startsWith('-')) {
+            word = a;
+        } else {
+            const m = /^(--setup-suite-file|--output|--gather-test-outputs-in)=(.*)$/s.exec(a);
+            if (m) [, , word] = m;
+            writes = m !== null && m[1] !== BATS_SOURCED_OPTION;
+        }
+        if (word === undefined || !mayReadOutside(word, false, false)) continue;
+        return block(
+            writes
+                ? `Blocked: \`bats\` writing into \`${word}\`, a folder that may lie outside this checkout; bats is ` +
+                      'pre-approved, so nothing would ask first. Give -o/--output and --gather-test-outputs-in a ' +
+                      'folder inside the checkout (`-o tests/out`).'
+                : `Blocked: \`bats ${word}\`, a file that may lie outside this checkout; bats runs the top level of ` +
+                      'every file it is given and of --setup-suite-file, it is pre-approved, so nothing would ask first. ' +
+                      'Name test files inside the checkout (`npx --yes bats@1.11.1 tests/unit`).'
         );
     }
     return null;
@@ -1924,6 +1977,7 @@ function checkNpx(args, moved = false, stdinFrom = undefined, env = {}, outs = [
         checkBatsEnv(env) ??
         checkBats(args.slice(at + 1)) ??
         checkSecretRead('bats', args.slice(at + 1), stdinFrom) ??
+        checkBatsOutside(args.slice(at + 1)) ??
         checkApprovedFileWrite(`npx ${args[at]}`, outs) ??
         (moved ? refuseMovedCwd(`npx ${args[at]}`) : null)
     );
@@ -3101,6 +3155,7 @@ function checkSegment(words, state) {
             checkBatsEnv(batsEnv) ??
             checkBats(args) ??
             printsFiles() ??
+            checkBatsOutside(args) ??
             checkApprovedFileWrite(cmd, words.outs) ??
             (moved ? refuseMovedCwd('bats') : null)
         );
