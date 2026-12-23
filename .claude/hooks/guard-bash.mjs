@@ -56,7 +56,12 @@
 //       --upload-pack (and its abbreviations such as --upl), --exec and
 //       clone/ls-remote -u on git fetch|pull|clone|ls-remote|archive, which
 //       run the named program; `-c protocol.*` (protocol.ext.allow=always);
-//       GIT_* / PAGER / EDITOR variables other than identity and no-op pagers.
+//       GIT_* / PAGER / EDITOR variables other than identity and no-op pagers,
+//       also exported by `declare -x`/`typeset -x`, or assigned by any form
+//       (plain statement, declare, readonly, read, printf -v, for) once the
+//       command text turns allexport on anywhere (`set -a`, `set -o allexport`,
+//       `shopt -so allexport`, `bash -a`; `set +a` does not undo the export and
+//       the order in the text does not matter).
 //   T4  git, node, a shell, or a program S1 reads (jq, yq, shellcheck,
 //       actionlint, bats, checkbashisms, shfmt) run through xargs (run-time
 //       arguments: `echo ~/.pypirc | xargs shellcheck`, `xargs -a list shellcheck`).
@@ -2662,6 +2667,31 @@ function checkUnlistedProgram(w, inlineEnv, state) {
     return null;
 }
 
+/** Whether an exported variable is one a later git, node, just or bats reads as a risk (`NAME+` is `NAME+=`). */
+function exportIsWatched(name) {
+    const watched = name.replace(/\+$/, '');
+    return /^(GIT_CONFIG_|GIT_SSH)/i.test(watched) || WATCHED_ENV.test(watched) || JUST_ENV.test(watched) || BATS_ENV.test(name);
+}
+
+/**
+ * T3: whether the command text turns allexport on anywhere: `set -a`, `set -o allexport`, a cluster such as
+ * `set -ea`, `shopt -so allexport`, a nested shell started with `-a` (`bash -a -c ...`) or with `-o allexport`,
+ * also inside quotes or eval text. Bash exports on run order, not text order (a function body defined before
+ * `set -a`, a loop iteration before it), and `set +a` does not take an export back, so once the text turns it
+ * on anywhere every watched assignment in the command counts as exported. A word that only looks like the
+ * option (`bash x.sh -a`) refuses more, never less.
+ */
+const ALLEXPORT_TEXT = /(?<![\w-])(?:set|shopt|(?:ba|da|z|k|a)?sh|env)\b[^;&|\n]*?\s[-+][A-Za-z]*a|allexport/;
+function mentionsAllexport(command) {
+    return ALLEXPORT_TEXT.test(command);
+}
+
+/** The variable a `read`/`printf -v`/`for`-style operand assigns: its name without a subscript, or null for an option. */
+function assignedVariable(operand) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(operand);
+    return m ? m[1] : null;
+}
+
 /** The cwdMoved value for write checks: 'hooks' once the shell may sit in .git/hooks. */
 function movedKind(state, moved) {
     return state.cwdInHooks ? 'hooks' : moved || Boolean(state.cwdMoved);
@@ -2703,6 +2733,12 @@ function checkSegment(words, state) {
             if (reach !== undefined) return blockConfigReach(`${reach}=${inlineEnv[reach]}`);
             const opts = Object.keys(inlineEnv).find((k) => SHELLCHECK_ENV.test(k));
             if (opts !== undefined) return blockShellcheckEnv(`${opts}=${inlineEnv[opts]}`);
+            // T3: under `set -a` a plain assignment is exported as `export` does, so it is recorded the same way.
+            if (state.allexport) {
+                for (const [name, value] of Object.entries(inlineEnv)) {
+                    if (exportIsWatched(name)) (state.exportedEnv ??= {})[name] = value;
+                }
+            }
             return null;
         }
         // A name the shell builds (#171): braces are refused, since the words
@@ -2922,14 +2958,27 @@ function checkSegment(words, state) {
             if (s) return s;
         }
     }
+    // T3: under allexport `read`, `printf -v`, `for`, `mapfile`, `getopts` and the like export what they assign too.
+    if (state.allexport) {
+        for (const name of assignedNames(cmd, args)) {
+            const v = assignedVariable(name);
+            if (v !== null && exportIsWatched(v)) (state.exportedEnv ??= {})[v] = null;
+        }
+    }
     // `unset GIT_CONFIG_COUNT` removes the settings env for every later command,
     // and so do `unset ${!GIT_CONFIG@}` and `v=GIT_CONFIG_COUNT; unset $v`.
     if (cmd === 'unset') {
         const name = args.find(removesSettingsEnv);
         if (name !== undefined) return blockSettingsEnvRemoval(`unset ${name}`);
     }
-    if (cmd === 'export' || ((cmd === 'declare' || cmd === 'typeset') && args.some((a) => /^-[a-zA-Z]*x/.test(a)))) {
+    if (
+        cmd === 'export' ||
+        ((cmd === 'declare' || cmd === 'typeset') && args.some((a) => /^-[a-zA-Z]*x/.test(a))) ||
+        // T3: under allexport every one of these exports what it assigns, `-x` or not.
+        (state.allexport && ['declare', 'typeset', 'local', 'readonly'].includes(cmd))
+    ) {
         for (const a of args) {
+            if (a.startsWith('-') || a.startsWith('+')) continue;
             if (a.startsWith('GH_REPO=')) state.exportedGhRepo = a.slice(8);
             if (a.startsWith('GH_REPO+=')) state.exportedGhRepo = (state.exportedGhRepo ?? '') + a.slice(9);
             // (PATH is not tracked: this repository has no stub exemption.)
@@ -2937,10 +2986,7 @@ function checkSegment(words, state) {
             const eq = a.indexOf('=');
             // `export NAME+=value` appends: it is kept as `NAME+`, which riskyEnv() reads as NAME.
             const name = eq === -1 ? a : a.slice(0, eq);
-            const watched = name.replace(/\+$/, '');
-            if (/^(GIT_CONFIG_|GIT_SSH)/i.test(watched) || WATCHED_ENV.test(watched) || JUST_ENV.test(watched) || BATS_ENV.test(name)) {
-                (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
-            }
+            if (exportIsWatched(name)) (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
         }
         return null;
     }
@@ -3189,6 +3235,8 @@ export function checkCommand(command, state = {}) {
     // `( cd DIR && ... )` ends at the `)` but is not tracked as a scope: fail
     // closed rather than follow subshell nesting and execution order.
     const segments = tokenize(command);
+    // T3: allexport anywhere in the text counts for all of it (and for any nested text, which inherits the state).
+    if (!state.allexport && mentionsAllexport(command)) state.allexport = true;
     // A redirection on the eval that runs this text applies to every command in it.
     if (state.carriedRedirects) for (const words of segments) attachRedirects(words, state.carriedRedirects);
     // The functions the line defines (also inside eval text, which runs in this

@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '88c73beb7c412f0320d7d0ab5f5a2b755791c1debe42d57c9006d314d11a3645';
+const CORPUS_SHA256 = '94de36e945d0ce02e254415204166491d113a53c499e63b8c6b4cf4c50b2fc8c';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -205,6 +205,7 @@ const CLASS_KEYWORDS = {
     'plain-file read': ['--no-index', 'plain file'],
     'redirection': ['redirection', 'stdin'],
     'shell expansion': ['substitution inside double quotes', "$'...'"],
+    'test runner file option': ['--setup-suite-file', '--gather-test-outputs-in'],
     'unlisted program': ['setarch'],
     'wrapper': ['wrapper'],
     'write through git': ['--output='],
