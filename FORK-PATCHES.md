@@ -335,8 +335,9 @@ The T12 test in `tests/unit/fork_patches.bats` stays and still passes on upstrea
 ### T13 - Every workflow job sets `timeout-minutes`
 
 - **Files:** `.github/workflows/reusable-build.yml`, `.github/workflows/reusable-cache-kernel.yml`,
-  `.github/workflows/cleanup.yml`, `.github/workflows/policy-check.yml`, `.github/workflows/pr-metrics.yml`,
-  `.github/workflows/scorecard.yml`, `workflow-templates/check-status.yaml.in` (and through
+  `.github/workflows/cleanup.yml`, `.github/workflows/codeql.yml`, `.github/workflows/policy-check.yml`,
+  `.github/workflows/pr-metrics.yml`, `.github/workflows/scorecard.yml`,
+  `workflow-templates/check-status.yaml.in` (and through
   `just generate-workflows` the `check-*` jobs in `.github/workflows/build-akmods-*.yml`),
   `tests/unit/workflow_timeouts.bats`
 - **What:** one `timeout-minutes` line per job that runs steps (5 for policy and check jobs, 90 for the

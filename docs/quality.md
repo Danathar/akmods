@@ -22,6 +22,7 @@ tooling* are sound; it does **not** prove a real kernel/akmod build works. Real 
 | `Agent tooling (node --test)` | `agent-tooling.yml` | A Node script or hook (`scripts/`, `.claude/hooks/`) is broken. | `node --test`. |
 | `Mutation check on changed lines (advisory)` | `agent-tooling.yml` (pull requests only; never required) | A changed line of the guard hook, its reader or a `scripts/*.mjs` script can be broken without any test failing. | Read the step summary; add a test, or accept the survivor in `.mutation-survivors.json`. See [below](#mutation-check-on-changed-lines). |
 | `policy-check` | `policy-check.yml` | A change violates the policies in `policies/` / [risk tiers](risk-tiers.md). | Read the check's message; fix the change, not the policy. |
+| `Analyze GitHub Actions` | `codeql.yml` (upstream's; pull requests, pushes to `main` and weekly; never required) | CodeQL found a problem in a workflow file. | Open the alert in the repository's code scanning page. |
 | Scorecard | `scorecard.yml` (P4) | Supply-chain posture changed; see README "Supply-chain scorecard". | Open the run summary. |
 | PR metrics | `pr-metrics.yml`, [`docs/metrics/`](metrics/README.md) | Trend, not gate: acceptance, TTM, agent share, reverts. | Compare latest snapshot to previous. |
 | Agent audit / nightly compliance | `agent-audit.yml`, `nightly-compliance.yml` | Agent activity or repo invariants drifted. | See [ai-ops-runbook.md](ai-ops-runbook.md). |
