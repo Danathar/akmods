@@ -300,10 +300,21 @@ const allowed = [
     "npx --yes bats@1.11.1 tests/unit -f 'zfs.*flavor'",
     'npx --yes bats@1.11.1 tests/unit --filter-tags zfs -j 2',
     'npx --yes bats@1.11.1 tests/unit -rF tap',
-    // option values bats does not source may hold a $ or a regex
-    'npx --yes bats@1.11.1 tests/unit -o "$TMPDIR/bats"',
-    'npx --yes bats@1.11.1 tests/unit --output "$TMPDIR/bats"',
+    // option values bats neither sources nor writes report files into may hold a $ or a regex
+    // (--tempdir is where bats keeps its own scratch files, under $TMPDIR by default)
     "npx --yes bats@1.11.1 tests/unit --filter 'zfs.*flavor'",
+    'npx --yes bats@1.11.1 tests/unit --tempdir "$TMPDIR/bats"',
+    // test files, a setup file and report folders inside the checkout
+    'npx --yes bats@1.11.1 tests/unit/foo.bats',
+    'npx --yes bats@1.11.1 ./tests/unit',
+    'npx --yes bats@1.11.1 tests/unit/../unit/foo.bats',
+    'npx --yes bats@1.11.1 tests/unit --setup-suite-file tests/unit/setup_suite.bash',
+    'npx --yes bats@1.11.1 tests/unit --report-formatter junit -o tests/out',
+    'npx --yes bats@1.11.1 tests/unit --report-formatter junit --output tests/out',
+    'npx --yes bats@1.11.1 tests/unit --report-formatter junit -ro .',
+    'npx --yes bats@1.11.1 tests/unit --gather-test-outputs-in tests/out/gathered',
+    `npx --yes bats@1.11.1 ${join(ROOT, 'tests/unit')} -o ${join(ROOT, 'tests/out')}`,
+    'bats tests/unit -o tests/out',
     // -p takes a value, so the s in json is not --split-exp
     "yq -pjson '.' build/cache.json",
     // Behind a program this hook does not list, a command that passes alone
@@ -1212,6 +1223,27 @@ const blocked = [
     // a variable or command substitution is expanded after the guard reads it
     ['npx --yes bats@1.11.1 tests/unit $F', 'shell expands'],
     ['npx --yes bats@1.11.1 tests/unit `echo fetch-kernel.sh`', 'shell expands'],
+    // bats sources a file operand and the --setup-suite-file value: each stays inside the checkout (#453)
+    ['npx --yes bats@1.11.1 tests/unit /tmp/x.bats', 'a file that may lie outside this checkout; bats runs the top level'],
+    ['npx --yes bats@1.11.1 tests/unit --setup-suite-file /tmp/s.bash', 'a file that may lie outside this checkout'],
+    ['npx --yes bats@1.11.1 tests/unit --setup-suite-file=/tmp/s.bash', 'a file that may lie outside this checkout'],
+    ['npx --yes bats@1.11.1 tests/unit ../x.bats', 'a file that may lie outside this checkout'],
+    ['npx --yes bats@1.11.1 tests/unit/../../../x.bats', 'a file that may lie outside this checkout'],
+    ['npx --yes bats@1.11.1 ~/x.bats', 'a file that may lie outside this checkout'],
+    ['bats tests/unit /tmp/x.bats', '`bats /tmp/x.bats`, a file that may lie outside this checkout'],
+    ['bats tests/unit -j 2 /tmp/x.bats', 'a file that may lie outside this checkout'],
+    // bats writes report files and gathered test output into these folders: each stays inside the checkout (#453)
+    ['npx --yes bats@1.11.1 tests/unit --report-formatter junit -o /tmp/out', '`bats` writing into `/tmp/out`, a folder that may lie outside'],
+    ['npx --yes bats@1.11.1 tests/unit --report-formatter junit --output /tmp/out', 'a folder that may lie outside this checkout'],
+    ['npx --yes bats@1.11.1 tests/unit --report-formatter junit -ro /tmp/out', 'a folder that may lie outside this checkout'],
+    ['npx --yes bats@1.11.1 tests/unit --gather-test-outputs-in /tmp/g', 'a folder that may lie outside this checkout'],
+    ['npx --yes bats@1.11.1 tests/unit --output=/tmp/out', 'a folder that may lie outside this checkout'],
+    ['npx --yes bats@1.11.1 tests/unit --gather-test-outputs-in=/tmp/g', 'a folder that may lie outside this checkout'],
+    ['npx --yes bats@1.11.1 tests/unit -o "$TMPDIR/bats"', 'a folder that may lie outside this checkout'],
+    ['npx --yes bats@1.11.1 tests/unit --output "$TMPDIR/bats"', 'a folder that may lie outside this checkout'],
+    ['npx --yes bats@1.11.1 tests/unit -o ~/out', 'a folder that may lie outside this checkout'],
+    ['npx --yes bats@1.11.1 tests/unit -o ../out', 'a folder that may lie outside this checkout'],
+    ['bats tests/unit -o /tmp/out', 'Give -o/--output and --gather-test-outputs-in a folder inside the checkout'],
     // systemd-run and flatpak-spawn run the linter outside this shell; look through to it
     ['flatpak-spawn --host actionlint -shellcheck=/tmp/x.sh', 'actionlint -shellcheck'],
     ["systemd-run --user yq -i '.defaults.version = \"99\"' images.yaml", 'yq -i'],
@@ -2022,7 +2054,7 @@ const approvedWriteAllowed = [
     'bats --formatter tap tests/unit',
     'BATS_FORMATTER=tap bats tests/unit',
     'export BATS_REPORT_FORMATTER=junit; bats tests/unit',
-    // only the four BATS_* names are bats settings: other variables, a longer
+    // only the five BATS_* names are bats settings: other variables, a longer
     // name that ends in one, or one that starts with one, leave bats alone
     'TERM=dumb bats tests/unit',
     'MY_BATS_FORMATTER=/tmp/x bats tests/unit',
@@ -2055,6 +2087,10 @@ const approvedWriteBlocked = [
     ['BATS_REPORT_FILENAME=.claude/hooks/guard-bash.mjs bats --report-formatter tap tests/unit', 'BATS_REPORT_FILENAME'],
     ['BATS_REPORT_FILENAME=.claude/hooks/guard-bash.mjs npx --yes bats@1.11.1 tests/unit --report-formatter tap', 'BATS_REPORT_FILENAME'],
     ['BATS_PARALLEL_BINARY_NAME=/tmp/x bats tests/unit', 'BATS_PARALLEL_BINARY_NAME'],
+    // BATS_REPORT_OUTPUT_DIR is the folder -o names, wherever it points (#453)
+    ['BATS_REPORT_OUTPUT_DIR=/tmp/o npx --yes bats@1.11.1 tests/unit --report-formatter junit', 'BATS_REPORT_OUTPUT_DIR'],
+    ['export BATS_REPORT_OUTPUT_DIR=/tmp/o; bats tests/unit --report-formatter junit', 'BATS_REPORT_OUTPUT_DIR'],
+    ['BATS_REPORT_OUTPUT_DIR=/tmp/o bats tests/unit', 'in the folder BATS_REPORT_OUTPUT_DIR names, which can lie outside this checkout'],
     ['export BATS_REPORT_FILENAME=notes.txt; npx --yes bats@1.11.1 tests/unit', 'BATS_REPORT_FILENAME'],
     ['export BATS_FORMATTER; bats tests/unit', 'BATS_FORMATTER'],
     // a built-in formatter name is allowed only in the two formatter variables
