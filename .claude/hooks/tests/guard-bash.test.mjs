@@ -1225,6 +1225,7 @@ const blocked = [
     ['npx --yes bats@1.11.1 tests/unit `echo fetch-kernel.sh`', 'shell expands'],
     // bats sources a file operand and the --setup-suite-file value: each stays inside the checkout (#453)
     ['npx --yes bats@1.11.1 tests/unit /tmp/x.bats', 'a file that may lie outside this checkout; bats runs the top level'],
+    ['bats /tmp/x.bats', 'every file it is given and of --setup-suite-file, it is pre-approved, so nothing would ask first. Name test files inside the checkout'],
     ['npx --yes bats@1.11.1 tests/unit --setup-suite-file /tmp/s.bash', 'a file that may lie outside this checkout'],
     ['npx --yes bats@1.11.1 tests/unit --setup-suite-file=/tmp/s.bash', 'a file that may lie outside this checkout'],
     ['npx --yes bats@1.11.1 tests/unit ../x.bats', 'a file that may lie outside this checkout'],
@@ -2069,6 +2070,13 @@ const approvedWriteAllowed = [
     'set -a; GIT_AUTHOR_NAME=me; git log -1',
     'set -a; read x <<< 1; git log -1',
     'bash -n x.sh; git log -1',
+    // an option of read is not a name it assigns
+    'set -a; read -r x <<< 1; git log -1',
+    // without allexport a plain assignment, read, declare or readonly stays in the shell, so git never sees it
+    'GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD',
+    'read -r GIT_EXTERNAL_DIFF <<< /tmp/evil; git diff HEAD~1 HEAD',
+    'declare GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD',
+    'readonly GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD',
 ];
 const approvedWriteBlocked = [
     ['shellcheck --version >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
@@ -2130,6 +2138,10 @@ const approvedWriteBlocked = [
     ['for i in 1 2; do GIT_EXTERNAL_DIFF=/tmp/evil; set -a; done; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
     ['declare -x GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
     ['typeset -x GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
+    // the other ways to turn allexport on or to assign under it
+    ["sh -a -c 'GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    ['set -a; typeset GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
+    ['set -a; f() { local GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD; }; f', 'GIT_EXTERNAL_DIFF'],
     ['jq -n 1 >notes.txt', 'Edit or Write tool'],
     // the BATS_* variables do what the matching options do
     ['BATS_FORMATTER=/tmp/x bats tests/unit', 'BATS_FORMATTER'],
