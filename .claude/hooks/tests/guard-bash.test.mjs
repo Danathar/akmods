@@ -16,12 +16,22 @@ import { startState } from '../guard-bash.mjs';
 const HOOK = fileURLToPath(new URL('../guard-bash.mjs', import.meta.url));
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 
-/** `cwd`, when given, is sent as the shell's directory, the way Claude Code reports it between calls. */
-function run(command, toolName = 'Bash', cwd = undefined) {
+// The hook also reads which watched variables it inherited (#461), so the ones the
+// machine running these tests exports are taken out: a row must not depend on them.
+// NODE_* stays, since the coverage run needs NODE_V8_COVERAGE in the hook.
+const CLEAN_ENV = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !/^(?:GIT_|JUST_|BATS_|(?:PAGER|EDITOR|VISUAL|LESSOPEN|LESSCLOSE)$)/.test(k))
+);
+
+/**
+ * `cwd`, when given, is sent as the shell's directory, the way Claude Code reports it between calls.
+ * `inherited` adds variables the session exports to the hook's environment.
+ */
+function run(command, toolName = 'Bash', cwd = undefined, inherited = {}) {
     const payload = { tool_name: toolName, tool_input: { command } };
     if (cwd !== undefined) payload.cwd = cwd;
     const input = JSON.stringify(payload);
-    return spawnSync(process.execPath, [HOOK], { input, encoding: 'utf8' });
+    return spawnSync(process.execPath, [HOOK], { input, encoding: 'utf8', env: { ...CLEAN_ENV, ...inherited } });
 }
 
 const allowed = [
@@ -2072,7 +2082,8 @@ const approvedWriteAllowed = [
     'bash -n x.sh; git log -1',
     // an option of read is not a name it assigns
     'set -a; read -r x <<< 1; git log -1',
-    // without allexport a plain assignment, read, declare or readonly stays in the shell, so git never sees it
+    // without allexport a plain assignment, read, declare or readonly of a variable that is not exported
+    // stays in the shell, so git never sees it (the same rows with it exported are in exportedAlready)
     'GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD',
     'read -r GIT_EXTERNAL_DIFF <<< /tmp/evil; git diff HEAD~1 HEAD',
     'declare GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD',
@@ -2192,6 +2203,78 @@ for (const [command, fragment] of [
             `stderr should mention "${fragment}": ${r.stderr}`
         );
         assert.match(r.stderr, /Danathar\/akmods/);
+    });
+}
+
+// T3: assigning a variable that is already exported changes what every later
+// command reads, with no `export` and no `set -a` on the line (#461).
+const DIFF = { GIT_EXTERNAL_DIFF: 'difft' };
+const exportedAlready = [
+    // [variables the session exports, command, name in the refusal, or null when allowed]
+    // a pager or editor counts whether or not the hook sees the export
+    [{}, 'GIT_EDITOR=/tmp/evil; git commit --amend', 'GIT_EDITOR'],
+    [{ GIT_EDITOR: 'true' }, 'GIT_EDITOR=/tmp/evil; git commit --amend', 'GIT_EDITOR'],
+    [{}, 'GIT_EDITOR=/tmp/evil && git commit --amend', 'GIT_EDITOR'],
+    [{}, 'GIT_EDITOR+=x; git commit --amend', 'GIT_EDITOR'],
+    [{}, 'GIT_SEQUENCE_EDITOR=/tmp/evil; git rebase main', 'GIT_SEQUENCE_EDITOR'],
+    [{}, 'EDITOR=/tmp/evil; git commit --amend', 'EDITOR'],
+    [{}, 'VISUAL=/tmp/evil; git commit --amend', 'VISUAL'],
+    [{}, 'PAGER=/tmp/evil; git log -1', 'PAGER'],
+    [{}, 'GIT_PAGER=/tmp/evil; git log -1', 'GIT_PAGER'],
+    [{}, 'read -r GIT_EDITOR <<< /tmp/evil; git commit --amend', 'GIT_EDITOR'],
+    [{}, 'declare GIT_EDITOR=/tmp/evil; git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_EDITOR=true; GIT_EDITOR=/tmp/evil; git commit --amend', 'GIT_EDITOR'],
+    // any other watched variable counts when the session exports it, in every form that assigns it
+    [DIFF, 'GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
+    [DIFF, 'GIT_EXTERNAL_DIFF+=/tmp/evil; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
+    [DIFF, 'read -r GIT_EXTERNAL_DIFF <<< /tmp/evil; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
+    [DIFF, 'printf -v GIT_EXTERNAL_DIFF /tmp/evil; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
+    [DIFF, 'for GIT_EXTERNAL_DIFF in /tmp/evil; do git diff HEAD~1 HEAD; done', 'GIT_EXTERNAL_DIFF'],
+    [DIFF, 'declare GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
+    [DIFF, 'typeset GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
+    [DIFF, 'readonly GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
+    [DIFF, 'f() { local GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD; }; f', 'GIT_EXTERNAL_DIFF'],
+    [DIFF, "bash -c 'GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    // an empty value is exported too, and node, just and bats read their own variables
+    [{ NODE_OPTIONS: '' }, 'NODE_OPTIONS=--import=/tmp/evil.mjs; node --test', 'NODE_OPTIONS'],
+    [{ JUST_JUSTFILE: 'Justfile' }, 'JUST_JUSTFILE=/tmp/evil; just --evaluate', 'JUST_JUSTFILE'],
+    [{ BATS_FORMATTER: 'tap' }, 'BATS_FORMATTER=/tmp/evil; bats tests/unit', 'BATS_FORMATTER'],
+    // exported earlier on the same line, then changed
+    [{}, 'export BATS_FORMATTER=tap; BATS_FORMATTER=/tmp/evil; bats tests/unit', 'BATS_FORMATTER'],
+    [DIFF, 'f() { local -x GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD; }; f', 'GIT_EXTERNAL_DIFF'],
+    [{}, 'f() { local -x GIT_EDITOR=/tmp/evil; git commit --amend; }; f', 'GIT_EDITOR'],
+    // a later harmless assignment that may never reach git does not erase the recorded value
+    [{}, 'export GIT_EDITOR=/tmp/evil; (GIT_EDITOR=true); git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_EDITOR=/tmp/evil; false && GIT_EDITOR=true; git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_EDITOR=vim; [ -t 0 ] || GIT_EDITOR=true; git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_EDITOR=/tmp/evil; (declare GIT_EDITOR=true); git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_EDITOR=/tmp/evil; f() { local GIT_EDITOR=true; }; f; git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_EDITOR=/tmp/evil; f() { local -x GIT_EDITOR=true; }; f; git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_PAGER=/tmp/evil; (GIT_PAGER=cat; git log -1); git log -1', 'GIT_PAGER'],
+    [{}, 'export BATS_FORMATTER=/tmp/evil; (BATS_FORMATTER=tap); bats tests/unit', 'BATS_FORMATTER'],
+    // harmless values, harmless names, and lines that assign nothing
+    [{}, 'export GIT_EDITOR=true; GIT_EDITOR=true; git commit --amend', null],
+    [{ GIT_EDITOR: 'vim' }, 'GIT_EDITOR=true; git commit --amend', null],
+    [{}, 'declare GIT_EDITOR=true; git commit --amend', null],
+    [{ GIT_EDITOR: 'vim' }, 'declare -p GIT_EDITOR; git log -1', null],
+    [{ GIT_AUTHOR_NAME: 'me' }, 'GIT_AUTHOR_NAME=you; git log -1', null],
+    [{ BATS_FORMATTER: 'tap' }, 'BATS_FORMATTER=junit; bats tests/unit', null],
+    [{ TERM: 'dumb' }, 'TERM=xterm; git log -1', null],
+    [DIFF, 'git log -1', null],
+    // a different variable being exported does not count for this one
+    [DIFF, 'GIT_TRACE=/tmp/t; git log -1', null],
+];
+for (const [inherited, command, name] of exportedAlready) {
+    const session = Object.entries(inherited).map(([k, v]) => `${k}=${v}`).join(' ') || 'nothing';
+    test(`session exports ${session}: ${name ? 'blocks' : 'allows'} ${command} (#461)`, () => {
+        const r = run(command, 'Bash', undefined, inherited);
+        if (name) {
+            assert.equal(r.status, 2, `expected block, got ${r.status}`);
+            // every git refusal lists GIT_EDITOR and PAGER as allowed names, so look for the one it says is set
+            assert.match(r.stderr, new RegExp(`(?:with |\`)${name}\\+?\`?(?: set|=)`));
+        } else {
+            assert.equal(r.status, 0, `expected allow, got ${r.status}: ${r.stderr}`);
+        }
     });
 }
 
