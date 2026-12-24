@@ -2241,7 +2241,19 @@ const exportedAlready = [
     [{ BATS_FORMATTER: 'tap' }, 'BATS_FORMATTER=/tmp/evil; bats tests/unit', 'BATS_FORMATTER'],
     // exported earlier on the same line, then changed
     [{}, 'export BATS_FORMATTER=tap; BATS_FORMATTER=/tmp/evil; bats tests/unit', 'BATS_FORMATTER'],
+    [DIFF, 'f() { local -x GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD; }; f', 'GIT_EXTERNAL_DIFF'],
+    [{}, 'f() { local -x GIT_EDITOR=/tmp/evil; git commit --amend; }; f', 'GIT_EDITOR'],
+    // a later harmless assignment that may never reach git does not erase the recorded value
+    [{}, 'export GIT_EDITOR=/tmp/evil; (GIT_EDITOR=true); git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_EDITOR=/tmp/evil; false && GIT_EDITOR=true; git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_EDITOR=vim; [ -t 0 ] || GIT_EDITOR=true; git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_EDITOR=/tmp/evil; (declare GIT_EDITOR=true); git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_EDITOR=/tmp/evil; f() { local GIT_EDITOR=true; }; f; git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_EDITOR=/tmp/evil; f() { local -x GIT_EDITOR=true; }; f; git commit --amend', 'GIT_EDITOR'],
+    [{}, 'export GIT_PAGER=/tmp/evil; (GIT_PAGER=cat; git log -1); git log -1', 'GIT_PAGER'],
+    [{}, 'export BATS_FORMATTER=/tmp/evil; (BATS_FORMATTER=tap); bats tests/unit', 'BATS_FORMATTER'],
     // harmless values, harmless names, and lines that assign nothing
+    [{}, 'export GIT_EDITOR=true; GIT_EDITOR=true; git commit --amend', null],
     [{ GIT_EDITOR: 'vim' }, 'GIT_EDITOR=true; git commit --amend', null],
     [{}, 'declare GIT_EDITOR=true; git commit --amend', null],
     [{ GIT_EDITOR: 'vim' }, 'declare -p GIT_EDITOR; git log -1', null],

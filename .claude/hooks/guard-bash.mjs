@@ -2706,6 +2706,16 @@ function assignmentIsExported(name, state) {
     );
 }
 
+/**
+ * T3: records an assignment made without `export`. The hook does not model subshells, functions or branches that
+ * do not run, so this value may never replace the one recorded before it: two that differ are unknown (null),
+ * which the checks refuse.
+ */
+function recordAssigned(name, value, state) {
+    const env = (state.exportedEnv ??= {});
+    env[name] = Object.hasOwn(env, name) && env[name] !== value ? null : value;
+}
+
 /** The variable a `read`/`printf -v`/`for`-style operand assigns: its name without a subscript, or null for an option. */
 function assignedVariable(operand) {
     const m = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(operand);
@@ -2755,7 +2765,7 @@ function checkSegment(words, state) {
             if (opts !== undefined) return blockShellcheckEnv(`${opts}=${inlineEnv[opts]}`);
             // T3: one that is exported (`set -a`, or an exported variable) is recorded as `export` does.
             for (const [name, value] of Object.entries(inlineEnv)) {
-                if (assignmentIsExported(name, state)) (state.exportedEnv ??= {})[name] = value;
+                if (assignmentIsExported(name, state)) recordAssigned(name, value, state);
             }
             return null;
         }
@@ -2989,7 +2999,7 @@ function checkSegment(words, state) {
     }
     if (
         cmd === 'export' ||
-        ((cmd === 'declare' || cmd === 'typeset') && args.some((a) => /^-[a-zA-Z]*x/.test(a))) ||
+        (['declare', 'typeset', 'local'].includes(cmd) && args.some((a) => /^-[a-zA-Z]*x/.test(a))) ||
         // T3: under allexport every one of these exports what it assigns, `-x` or not.
         (state.allexport && ['declare', 'typeset', 'local', 'readonly'].includes(cmd))
     ) {
@@ -3002,7 +3012,11 @@ function checkSegment(words, state) {
             const eq = a.indexOf('=');
             // `export NAME+=value` appends: it is kept as `NAME+`, which riskyEnv() reads as NAME.
             const name = eq === -1 ? a : a.slice(0, eq);
-            if (exportIsWatched(name)) (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
+            if (!exportIsWatched(name)) continue;
+            const value = eq === -1 ? null : a.slice(eq + 1);
+            // a `local` ends with its function, so it does not replace the value recorded before it
+            if (cmd === 'local') recordAssigned(name, value, state);
+            else (state.exportedEnv ??= {})[name] = value;
         }
         return null;
     }
@@ -3012,7 +3026,7 @@ function checkSegment(words, state) {
         for (const a of args.filter(isAssignment)) {
             const eq = a.indexOf('=');
             const name = a.slice(0, eq);
-            if (assignmentIsExported(name, state)) (state.exportedEnv ??= {})[name] = a.slice(eq + 1);
+            if (assignmentIsExported(name, state)) recordAssigned(name, a.slice(eq + 1), state);
         }
     }
     // K1: before the gh, git and node rules, which return early.

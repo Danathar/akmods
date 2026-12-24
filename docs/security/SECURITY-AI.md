@@ -260,7 +260,7 @@ Git commands that could run a program, or read or write a file:
   makes git run a program, read other configuration or redirect a push.
 - **Environment:** a `GIT_*`, pager or editor variable such as
   `GIT_EXTERNAL_DIFF`, in front of git or exported earlier in the same command
-  line (`export` and `declare -x` or `typeset -x` do that, and so does any
+  line (`export` and `declare -x`, `typeset -x` or `local -x` do that, and so does any
   assignment (a plain statement, `declare`, `readonly`, `read`, `printf -v`,
   `for`) once the line turns allexport on anywhere: `set -a`, `set -o
   allexport`, a cluster such as `set -ea`, `shopt -so allexport` or `bash -a`.
@@ -268,7 +268,10 @@ Git commands that could run a program, or read or write a file:
   back). A variable that is already exported stays exported when it is assigned
   again, so those same assignments are also refused without allexport for a
   variable the session or the same line already exports, and always for a pager
-  or editor variable (`GIT_EDITOR=/tmp/evil; git commit --amend`). Commit identity,
+  or editor variable (`GIT_EDITOR=/tmp/evil; git commit --amend`). An assignment
+  without `export`, or a `local`, may sit in a subshell, a function or a branch
+  that does not run, so one that differs from the value recorded before it leaves
+  the variable unknown, which is refused. Commit identity,
   a few harmless switches, and a pager or editor set to a no-op such as `cat`
   pass.
 - **Removing the settings environment:** `.claude/settings.json` sets
