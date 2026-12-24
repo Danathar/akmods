@@ -2707,9 +2707,9 @@ function assignmentIsExported(name, state) {
 }
 
 /**
- * T3: records an assignment made without `export`. The hook does not model subshells, functions or branches that
- * do not run, so this value may never replace the one recorded before it: two that differ are unknown (null),
- * which the checks refuse.
+ * T3: records an exported assignment, in any form (`export` and `declare -x` included). The hook does not model
+ * subshells, functions or branches that do not run, so this value may never replace the one recorded before it:
+ * two that differ are unknown (null), which the checks refuse.
  */
 function recordAssigned(name, value, state) {
     const env = (state.exportedEnv ??= {});
@@ -3012,11 +3012,7 @@ function checkSegment(words, state) {
             const eq = a.indexOf('=');
             // `export NAME+=value` appends: it is kept as `NAME+`, which riskyEnv() reads as NAME.
             const name = eq === -1 ? a : a.slice(0, eq);
-            if (!exportIsWatched(name)) continue;
-            const value = eq === -1 ? null : a.slice(eq + 1);
-            // a `local` ends with its function, so it does not replace the value recorded before it
-            if (cmd === 'local') recordAssigned(name, value, state);
-            else (state.exportedEnv ??= {})[name] = value;
+            if (exportIsWatched(name)) recordAssigned(name, eq === -1 ? null : a.slice(eq + 1), state);
         }
         return null;
     }
