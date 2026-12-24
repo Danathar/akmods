@@ -61,7 +61,10 @@
 //       (plain statement, declare, readonly, read, printf -v, for) once the
 //       command text turns allexport on anywhere (`set -a`, `set -o allexport`,
 //       `shopt -so allexport`, `bash -a`; `set +a` does not undo the export and
-//       the order in the text does not matter).
+//       the order in the text does not matter). Any of those forms also counts
+//       as exported without allexport when the variable already is: one this
+//       hook inherited, one exported earlier in the command, or a pager or
+//       editor variable (sessions usually export those, so always).
 //   T4  git, node, a shell, or a program S1 reads (jq, yq, shellcheck,
 //       actionlint, bats, checkbashisms, shfmt) run through xargs (run-time
 //       arguments: `echo ~/.pypirc | xargs shellcheck`, `xargs -a list shellcheck`).
@@ -305,7 +308,7 @@ import {
     ARGUMENT_ONLY_PROGRAMS, braceForms, BUDGET_MS, changesDirectory, CHDIR, closeParen, COMMAND_STRING_SEPARATORS, commandNameReader,
     commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, firstWord, fishScripts,
     GIT_EXEC_OPTION, GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, globMatches, isAssignment,
-    KEYWORDS, MAX_UNLISTED_INNER, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend,
+    KEYWORDS, MAX_UNLISTED_INNER, OverBudget, PROGRAM_ENV, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend,
     startBudget, tokenize, unquoted, walkExpanded, WATCHED_ENV, WRAPPERS, wrapperTarget,
 } from './shell-reader.mjs';
 
@@ -2686,6 +2689,23 @@ function mentionsAllexport(command) {
     return ALLEXPORT_TEXT.test(command);
 }
 
+/**
+ * T3: whether a plain, `read` or `declare` assignment to `name` reaches later commands. Bash keeps the export of
+ * a variable that is already exported, so besides allexport it does for one the session exports (this hook
+ * inherits the session's environment) and for one this command exported before. The shell that runs the command
+ * can export a pager or editor that this hook's own environment lacks, so those always count.
+ */
+function assignmentIsExported(name, state) {
+    if (!exportIsWatched(name)) return false;
+    const base = variableName(name);
+    return (
+        Boolean(state.allexport) ||
+        PROGRAM_ENV.has(base) ||
+        Object.hasOwn(process.env, base) ||
+        Object.hasOwn(state.exportedEnv ?? {}, base)
+    );
+}
+
 /** The variable a `read`/`printf -v`/`for`-style operand assigns: its name without a subscript, or null for an option. */
 function assignedVariable(operand) {
     const m = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(operand);
@@ -2733,11 +2753,9 @@ function checkSegment(words, state) {
             if (reach !== undefined) return blockConfigReach(`${reach}=${inlineEnv[reach]}`);
             const opts = Object.keys(inlineEnv).find((k) => SHELLCHECK_ENV.test(k));
             if (opts !== undefined) return blockShellcheckEnv(`${opts}=${inlineEnv[opts]}`);
-            // T3: under `set -a` a plain assignment is exported as `export` does, so it is recorded the same way.
-            if (state.allexport) {
-                for (const [name, value] of Object.entries(inlineEnv)) {
-                    if (exportIsWatched(name)) (state.exportedEnv ??= {})[name] = value;
-                }
+            // T3: one that is exported (`set -a`, or an exported variable) is recorded as `export` does.
+            for (const [name, value] of Object.entries(inlineEnv)) {
+                if (assignmentIsExported(name, state)) (state.exportedEnv ??= {})[name] = value;
             }
             return null;
         }
@@ -2958,12 +2976,10 @@ function checkSegment(words, state) {
             if (s) return s;
         }
     }
-    // T3: under allexport `read`, `printf -v`, `for`, `mapfile`, `getopts` and the like export what they assign too.
-    if (state.allexport) {
-        for (const name of assignedNames(cmd, args)) {
-            const v = assignedVariable(name);
-            if (v !== null && exportIsWatched(v)) (state.exportedEnv ??= {})[v] = null;
-        }
+    // T3: `read`, `printf -v`, `for`, `mapfile`, `getopts` and the like keep or give the export the same way.
+    for (const name of assignedNames(cmd, args)) {
+        const v = assignedVariable(name);
+        if (v !== null && assignmentIsExported(v, state)) (state.exportedEnv ??= {})[v] = null;
     }
     // `unset GIT_CONFIG_COUNT` removes the settings env for every later command,
     // and so do `unset ${!GIT_CONFIG@}` and `v=GIT_CONFIG_COUNT; unset $v`.
@@ -2989,6 +3005,15 @@ function checkSegment(words, state) {
             if (exportIsWatched(name)) (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
         }
         return null;
+    }
+    // T3: without -x these still change a variable that is already exported. Only an operand with a value
+    // does: `declare -p GIT_EDITOR` prints it.
+    if (['declare', 'typeset', 'local', 'readonly'].includes(cmd)) {
+        for (const a of args.filter(isAssignment)) {
+            const eq = a.indexOf('=');
+            const name = a.slice(0, eq);
+            if (assignmentIsExported(name, state)) (state.exportedEnv ??= {})[name] = a.slice(eq + 1);
+        }
     }
     // K1: before the gh, git and node rules, which return early.
     const writeBlock =

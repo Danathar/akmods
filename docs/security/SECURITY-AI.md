@@ -265,7 +265,10 @@ Git commands that could run a program, or read or write a file:
   `for`) once the line turns allexport on anywhere: `set -a`, `set -o
   allexport`, a cluster such as `set -ea`, `shopt -so allexport` or `bash -a`.
   The order on the line does not matter and `set +a` does not take the export
-  back). Commit identity,
+  back). A variable that is already exported stays exported when it is assigned
+  again, so those same assignments are also refused without allexport for a
+  variable the session or the same line already exports, and always for a pager
+  or editor variable (`GIT_EDITOR=/tmp/evil; git commit --amend`). Commit identity,
   a few harmless switches, and a pager or editor set to a no-op such as `cat`
   pass.
 - **Removing the settings environment:** `.claude/settings.json` sets
