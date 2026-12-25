@@ -128,6 +128,8 @@
   joined: .coverage-thresholds.json
 ### P8 - Renovate runs on this fork
   joined: .coverage-thresholds.json
+### P9 - Renovate tracks the pinned check tool versions
+  joined: .coverage-thresholds.json
 ## Temporary
   prose: narrative: introduces the temporary patches
 ### T1 — `zfs.main` block pinning the kernel-compatibility gate

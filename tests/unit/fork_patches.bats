@@ -252,3 +252,75 @@ STUB
     [ "${status}" -eq 0 ]
     [ "${output}" = "enabled" ]
 }
+
+# Prints what the Renovate custom manager for dependency $1 captures as
+# currentValue in file $2, one line per match. Fails unless exactly one manager
+# names the dependency, its managerFilePatterns cover the file and no
+# ignorePaths entry does (Renovate drops ignored files before matching).
+renovate_capture() {
+    jq -rn --arg dep "$1" --arg file "$2" --rawfile text "${REPO_ROOT}/$2" \
+        --slurpfile config "${REPO_ROOT}/renovate.json" '
+        def glob_re: gsub("[.]"; "[.]") | gsub("[*][*]/"; "<dirs>") | gsub("/[*][*]"; "<tree>")
+            | gsub("[*]"; "[^/]*") | gsub("<dirs>"; "(.*/)?") | gsub("<tree>"; "(/.*)?")
+            | "^" + . + "$";
+        # Unset means the list from config:recommended applies, which ignores tests/.
+        if ($config[0] | has("ignorePaths") | not) then error("renovate.json sets no ignorePaths")
+        elif any($config[0].ignorePaths[]; glob_re as $g | $file | test($g))
+        then error("ignorePaths covers \($file)")
+        else . end
+        | [$config[0].customManagers[] | select(.depNameTemplate == $dep)] as $m
+        | if ($m | length) != 1 then error("\($m | length) managers for \($dep)")
+          elif ([$m[0].managerFilePatterns[] | .[1:-1] as $re | select($file | test($re))] | length) == 0
+          then error("\($dep) does not cover \($file)")
+          else $m[0].matchStrings[] as $re | $text | match($re; "g")
+              | .captures[] | select(.name == "currentValue") | .string
+          end'
+}
+
+# covers: P9
+@test "P9: each tool pin manager captures the current pin in the real files" {
+    local dep file name expected rows=0
+    while read -r dep file name; do
+        # Read the pin without the manager's regex, so a version bump needs no edit here.
+        if [ "${name}" = "@stryker-mutator/core@" ]; then
+            expected="$(sed -n "s|.*${name}\([^ ]*\).*|\1|p" "${REPO_ROOT}/${file}")"
+        else
+            expected="$(awk -v name="${name}" '$1 ~ "^" name "[:=]" { sub("^[^:=]*[:=]", ""); gsub(/[" ]/, ""); print }' "${REPO_ROOT}/${file}")"
+        fi
+        [[ "${expected}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        run renovate_capture "${dep}" "${file}"
+        [ "${status}" -eq 0 ]
+        [ "${output}" = "${expected}" ]
+        rows=$((rows + 1))
+    done <<'PINS'
+koalaman/shellcheck .github/workflows/ci.yml SHELLCHECK_VERSION
+koalaman/shellcheck .github/workflows/nightly-compliance.yml SHELLCHECK_VERSION
+rhysd/actionlint .github/workflows/ci.yml ACTIONLINT_VERSION
+rhysd/actionlint .github/workflows/nightly-compliance.yml ACTIONLINT_VERSION
+casey/just tests/install-tools.sh JUST_VERSION
+mikefarah/yq tests/install-tools.sh YQ_VERSION
+@stryker-mutator/core .github/workflows/agent-tooling.yml @stryker-mutator/core@
+PINS
+    [ "${rows}" -eq 7 ]
+}
+
+# covers: P9
+@test "P9: ci.yml and nightly-compliance.yml pin the same lint tools and checksums" {
+    # Only ci.yml downloads them on a pull request, so a stale nightly hash would merge unseen.
+    local file pins=()
+    for file in ci nightly-compliance; do
+        run yq -r '[.jobs[].steps[] | select(has("env")) | .env | to_entries | .[]
+            | select(.key | test("^(SHELLCHECK|ACTIONLINT)_(VERSION|SHA256)$"))
+            | .key + "=" + .value] | sort | .[]' "${REPO_ROOT}/.github/workflows/${file}.yml"
+        [ "${status}" -eq 0 ]
+        [ "${#lines[@]}" -eq 4 ]
+        pins+=("${output}")
+    done
+    [ "${pins[0]}" = "${pins[1]}" ]
+}
+
+# covers: P9
+@test "P9: renovate.json turns on no automerge" {
+    run grep -ci automerge "${REPO_ROOT}/renovate.json"
+    [ "${output}" = "0" ]
+}
