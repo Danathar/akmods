@@ -157,7 +157,10 @@ Writes and host safety:
   -v`, `for` and the like), unset or un-exported counts as none, since that
   command may sit in a subshell, a function or a branch that does not run; this
   also refuses a real change to `Danathar/akmods`. `env -u GH_REPO`, `env -i`
-  and `exec -c` run their command without it.
+  and `exec -c` run their command without it. An exported one counts only when
+  the command starts with that export, after plain commands separated by `;` or
+  newlines: behind `&&`, `(`, `if` and the like it may never run, and `gh` would
+  pick the upstream repository.
 - **Pushes and remotes:** `git push` that forces, mirrors, deletes remote refs,
   uses `--repo`, or names no remote or one other than `origin`; and
   `git remote` or `git config` changes that could redirect a push or its
