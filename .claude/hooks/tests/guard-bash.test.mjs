@@ -745,7 +745,7 @@ const blocked = [
     ['export HOME=planted; git diff HEAD~1 HEAD', 'export HOME=planted'],
     ['export PATH=planted:$PATH; git diff HEAD~1 HEAD', 'changes where git reads its global config'],
     ['declare -x XDG_CONFIG_HOME=planted; git log -p', 'changes where git reads its global config'],
-    ['typeset PATH=planted; git log -1', 'Run commands with the HOME and PATH you already have'],
+    ['typeset PATH=planted; git log -1', 'Run commands with the environment you already have'],
     ['readonly HOME=planted; git log -p', 'changes where git reads its global config'],
     // The same names assigned by a builtin, a loop variable or arithmetic
     // have the effect of the NAME=value statement.
