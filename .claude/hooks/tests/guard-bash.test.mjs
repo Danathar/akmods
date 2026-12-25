@@ -2682,3 +2682,28 @@ test('every pre-approved Bash prefix is refused on a secret file, or listed as p
         }
     }
 });
+
+test('variables that load or run code are refused, and so is a default assignment of a watched name (#468)', () => {
+    for (const command of [
+        'LD_PRELOAD=/tmp/x.so git log -1',
+        'env LD_AUDIT=/tmp/x.so shellcheck --version',
+        'BASH_ENV=/tmp/x npx --yes bats@1.11.1 tests/unit',
+        'export PS4=x; git log -1',
+        'read SHELLOPTS; git log -1',
+        "env 'BASH_FUNC_echo%%=() { :; }' npx --yes bats@1.11.1 tests/unit",
+        ': ${BASH_ENV:=/tmp/x}; export BASH_ENV',
+        ': "${LD_LIBRARY_PATH=/tmp/x}"',
+        ': ${GIT_PAGER:=less}; git log -1',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command} was not refused: ${r.stderr}`);
+    }
+    for (const command of [
+        ': "${NOTES_DIR:=docs}"; git log -1',
+        'echo "${BASH_ENV:-unset}"; git log -1',
+        "echo '${BASH_ENV:=x}'; git log -1",
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command} was refused: ${r.stderr}`);
+    }
+});

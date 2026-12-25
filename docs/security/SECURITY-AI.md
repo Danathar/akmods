@@ -284,7 +284,11 @@ Git commands that could run a program, or read or write a file:
   leaves the variable unknown, which is refused, even when it is a real re-export
   to a harmless value (`export GIT_EDITOR=vim; export GIT_EDITOR=true`). Commit identity,
   a few harmless switches, and a pager or editor set to a no-op such as `cat`
-  pass.
+  pass. `${NAME=value}` and `${NAME:=value}` count as assigning `NAME`.
+- **Variables that load or run code:** assigning an `LD_*` variable,
+  `BASH_ENV`, `SHELLOPTS` or `PS4`, in any of the ways listed under
+  "Redirecting where git looks" below, whatever command follows, and a
+  `BASH_FUNC_*%%` operand of `env`.
 - **Removing the settings environment:** `.claude/settings.json` sets
   `safe.bareRepository=explicit` through `GIT_CONFIG_*` variables. Refused:
   `unset`, `export -n`, `declare +x` (also `typeset` and `local`) or `env -u`
