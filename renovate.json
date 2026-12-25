@@ -16,6 +16,62 @@
       "datasourceTemplate": "{{{datasource}}}",
       "depNameTemplate": "{{{depName}}}",
       "extractVersionTemplate": "{{{extractVersion}}}"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/(ci|nightly-compliance)\\.yml$/"
+      ],
+      "matchStrings": [
+        "SHELLCHECK_VERSION: (?<currentValue>v[0-9.]+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "koalaman/shellcheck"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/(ci|nightly-compliance)\\.yml$/"
+      ],
+      "matchStrings": [
+        "ACTIONLINT_VERSION: (?<currentValue>[0-9.]+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "rhysd/actionlint",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^tests/install-tools\\.sh$/"
+      ],
+      "matchStrings": [
+        "JUST_VERSION=\"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "casey/just"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^tests/install-tools\\.sh$/"
+      ],
+      "matchStrings": [
+        "YQ_VERSION=\"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "mikefarah/yq"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/agent-tooling\\.yml$/"
+      ],
+      "matchStrings": [
+        "@stryker-mutator/core@(?<currentValue>[0-9][^\\s\"]*)"
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "@stryker-mutator/core"
     }
   ],
   "packageRules": [
