@@ -543,7 +543,7 @@ function checkGh(args, envRepo) {
 
     if (target === null) {
         return block(`Blocked: \`gh ${group} ${action}\` has no --repo/-R/GH_REPO; gh would resolve the repository from git remotes or its default. ` +
-            'Two different exported GH_REPO values count as none.');
+            'An exported GH_REPO that a later command changes or removes counts as none.');
     }
     if (!isTarget(target)) {
         return block(
@@ -2723,6 +2723,22 @@ function recordGhRepo(value, state) {
     state.exportedGhRepo = known === undefined || known === value ? value : null;
 }
 
+/** T3: records what a `GH_REPO=` or `GH_REPO+=` word gives the exported variable; other words are ignored. */
+function assignGhRepo(word, state) {
+    if (word.startsWith('GH_REPO=')) recordGhRepo(word.slice(8), state);
+    if (word.startsWith('GH_REPO+=')) recordGhRepo((state.exportedGhRepo ?? '') + word.slice(9), state);
+}
+
+/** T3: an exported GH_REPO stays exported when assigned again without `export`; one never exported does not reach gh. */
+function reassignGhRepo(word, state) {
+    if (state.exportedGhRepo !== undefined) assignGhRepo(word, state);
+}
+
+/** T3: an exported GH_REPO that is unset, un-exported or set by `read` and the like is unknown (null). */
+function loseGhRepo(state) {
+    if (state.exportedGhRepo !== undefined) state.exportedGhRepo = null;
+}
+
 /** The variable a `read`/`printf -v`/`for`-style operand assigns: its name without a subscript, or null for an option. */
 function assignedVariable(operand) {
     const m = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(operand);
@@ -2750,6 +2766,13 @@ function checkSegment(words, state) {
     let moved = Boolean(state.cwdMoved);
     // C2: ...and may be outside the checkout.
     let left = Boolean(state.cwdLeft);
+    // `env -u GH_REPO`, `env -i` and `exec -c` run their command without GH_REPO. A value env sets itself
+    // is added to inlineEnv after this.
+    const dropGhRepo = () => {
+        delete inlineEnv.GH_REPO;
+        delete inlineEnv['GH_REPO+'];
+        state = Object.assign(Object.create(state), { exportedGhRepo: undefined });
+    };
     for (;;) {
         while (w.length && (isAssignment(w[0]) || KEYWORDS.has(w[0]) || w[0] === 'function' || w[0] === 'coproc')) {
             if (isAssignment(w[0])) {
@@ -2773,6 +2796,7 @@ function checkSegment(words, state) {
             // T3: one that is exported (`set -a`, or an exported variable) is recorded as `export` does.
             for (const [name, value] of Object.entries(inlineEnv)) {
                 if (assignmentIsExported(name, state)) recordAssigned(name, value, state);
+                reassignGhRepo(`${name}=${value}`, state);
             }
             return null;
         }
@@ -2817,10 +2841,12 @@ function checkSegment(words, state) {
                 if (unsetName !== undefined && removesSettingsEnv(unsetName)) {
                     return blockSettingsEnvRemoval(`env -u ${unsetName}`);
                 }
+                if (unsetName === 'GH_REPO') dropGhRepo();
                 // `env -i` / `--ignore-environment` / a lone `-` drop the whole
                 // environment, the settings env with it; git is refused below.
                 if (a === '-i' || a === '--ignore-environment' || a === '-') {
                     state = Object.assign(Object.create(state), { envCleared: true });
+                    dropGhRepo();
                 }
                 if (['-u', '--unset', '-C', '--chdir', '-a', '--argv0'].includes(a)) {
                     k++;
@@ -2856,7 +2882,10 @@ function checkSegment(words, state) {
             if (open) return open;
             for (let k = 1; k < w.length && w[k].startsWith('-') && w[k] !== '--'; k++) {
                 if (w[k] === '-a') k++;
-                else if (w[k] === '-c') state = Object.assign(Object.create(state), { envCleared: true });
+                else if (w[k] === '-c') {
+                    state = Object.assign(Object.create(state), { envCleared: true });
+                    dropGhRepo();
+                }
             }
         }
         // Look through the wrapper to the command it runs: skip its own options
@@ -2927,12 +2956,12 @@ function checkSegment(words, state) {
     // A directory change (env -C) carries into it.
     const nested = (extra = {}) => Object.assign(Object.create(state), moved ? { cwdMoved: true, cwdLeft: left } : {}, extra);
 
+    const unexports = args.some((a) => (cmd === 'export' && /^-[a-zA-Z]*n/.test(a)) || /^\+[a-zA-Z]*x/.test(a));
     // T6: `export -n NAME` and `declare +x NAME` un-export NAME, and an operand
     // that assigns (`declare GIT_CONFIG_COUNT=0`, `readonly ...`) overwrites it.
     // An export (`export NAME=`, `declare -x NAME=`) is recorded below instead,
     // and the git that follows is refused by checkGit().
     if (['export', 'declare', 'typeset', 'local', 'readonly'].includes(cmd)) {
-        const unexports = args.some((a) => (cmd === 'export' && /^-[a-zA-Z]*n/.test(a)) || /^\+[a-zA-Z]*x/.test(a));
         const exports = cmd === 'export' || args.some((a) => /^-[a-zA-Z]*x/.test(a));
         for (const a of args) {
             if (a.startsWith('-') || a.startsWith('+')) continue;
@@ -2944,6 +2973,7 @@ function checkSegment(words, state) {
             if ((eq !== -1 || exports) && SHELLCHECK_ENV.test(eq === -1 ? a : a.slice(0, eq))) {
                 return blockShellcheckEnv(`${cmd} ${a}`);
             }
+            if (unexports && variableName(eq === -1 ? a : a.slice(0, eq)) === 'GH_REPO') loseGhRepo(state);
             if (unexports && removesSettingsEnv(eq === -1 ? a : a.slice(0, eq))) {
                 const flags = args.filter((o) => o.startsWith('-') || o.startsWith('+'));
                 return blockSettingsEnvRemoval([cmd, ...flags, a].join(' '));
@@ -2996,6 +3026,7 @@ function checkSegment(words, state) {
     // T3: `read`, `printf -v`, `for`, `mapfile`, `getopts` and the like keep or give the export the same way.
     for (const name of assignedNames(cmd, args)) {
         const v = assignedVariable(name);
+        if (v === 'GH_REPO') loseGhRepo(state);
         if (v !== null && assignmentIsExported(v, state)) (state.exportedEnv ??= {})[v] = null;
     }
     // `unset GIT_CONFIG_COUNT` removes the settings env for every later command,
@@ -3003,6 +3034,7 @@ function checkSegment(words, state) {
     if (cmd === 'unset') {
         const name = args.find(removesSettingsEnv);
         if (name !== undefined) return blockSettingsEnvRemoval(`unset ${name}`);
+        if (args.includes('GH_REPO')) loseGhRepo(state);
     }
     if (
         cmd === 'export' ||
@@ -3012,8 +3044,8 @@ function checkSegment(words, state) {
     ) {
         for (const a of args) {
             if (a.startsWith('-') || a.startsWith('+')) continue;
-            if (a.startsWith('GH_REPO=')) recordGhRepo(a.slice(8), state);
-            if (a.startsWith('GH_REPO+=')) recordGhRepo((state.exportedGhRepo ?? '') + a.slice(9), state);
+            // `export -n NAME=value` assigns without exporting
+            if (!unexports) assignGhRepo(a, state);
             // (PATH is not tracked: this repository has no stub exemption.)
             // `export NAME` without a value exports an earlier assignment: value unknown (null).
             const eq = a.indexOf('=');
@@ -3027,6 +3059,7 @@ function checkSegment(words, state) {
     // does: `declare -p GIT_EDITOR` prints it.
     if (['declare', 'typeset', 'local', 'readonly'].includes(cmd)) {
         for (const a of args.filter(isAssignment)) {
+            reassignGhRepo(a, state);
             const eq = a.indexOf('=');
             const name = a.slice(0, eq);
             if (assignmentIsExported(name, state)) recordAssigned(name, a.slice(eq + 1), state);
