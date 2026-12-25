@@ -182,9 +182,9 @@ Writes and host safety:
   exported earlier in the same command line, which do the same as the options
   (a built-in formatter passes). `npx bats` is also refused with `NODE_OPTIONS`
   or another `NODE_*` variable that can load code, any `npm_config_*`
-  variable in either case, or `PREFIX` (which picks the npmrc npm reads), set
-  in either place: those load a file into npx, or change the server bats is
-  downloaded from or the program that starts it.
+  variable in either case, or `PREFIX` or `DESTDIR` (which pick the npmrc npm
+  reads), set in either place: those load a file into npx, or change the server
+  bats is downloaded from or the program that starts it.
 - **Secret files:** `jq`, `yq`, `shellcheck`, `actionlint` and `bats`, a shell
   run without `-c` (the pre-approved `bash -n`), and `git diff`, with an
   operand, an `--option=VALUE` value or a `<` stdin file that names a file that
