@@ -2165,6 +2165,12 @@ const approvedWriteAllowed = [
     'TERM=dumb bats tests/unit',
     'MY_BATS_FORMATTER=/tmp/x bats tests/unit',
     'BATS_FORMATTER_X=/tmp/x bats tests/unit',
+    // variables npx and npm do not read as settings, and npm's where no npx bats runs
+    'CI=1 npx --yes bats@1.11.1 tests/unit',
+    'NODE_ENV=test npx --yes bats@1.11.1 tests/unit',
+    'MY_npm_config_registry=http://127.0.0.1:9 npx --yes bats@1.11.1 tests/unit',
+    'npm_config_registry=http://127.0.0.1:9 bats tests/unit',
+    'export npm_config_registry=http://127.0.0.1:9; git log -1',
     // a descriptor copy writes no file, so a group may still merge its streams
     '{ shellcheck --version; } 2>&1',
     // set without -a, or turning it off, exports nothing a later command reads
@@ -2263,6 +2269,17 @@ const approvedWriteBlocked = [
     ['BATS_REPORT_OUTPUT_DIR=/tmp/o bats tests/unit', 'in the folder BATS_REPORT_OUTPUT_DIR names, which can lie outside this checkout'],
     ['export BATS_REPORT_FILENAME=notes.txt; npx --yes bats@1.11.1 tests/unit', 'BATS_REPORT_FILENAME'],
     ['export BATS_FORMATTER; bats tests/unit', 'BATS_FORMATTER'],
+    // npx reads these before bats starts
+    ['NODE_OPTIONS=--require=/tmp/x.js npx --yes bats@1.11.1 tests/unit', '`NODE_OPTIONS` set for npx'],
+    ['export NODE_OPTIONS=--require=/tmp/x.js; npx --yes bats@1.11.1 tests/unit', '`NODE_OPTIONS` set for npx'],
+    ['npm_config_registry=http://127.0.0.1:9 npx --yes bats@1.11.1 tests/unit', '`npm_config_registry` set for npx'],
+    ['NPM_CONFIG_REGISTRY=http://127.0.0.1:9 npx --yes bats@1.11.1 tests/unit', '`NPM_CONFIG_REGISTRY` set for npx'],
+    ['npm_config_registry+=x npx --yes bats@1.11.1 tests/unit', 'set for npx'],
+    ['export npm_config_registry=http://127.0.0.1:9; npx --yes bats@1.11.1 tests/unit', '`npm_config_registry` set for npx'],
+    ['set -a; npm_config_registry=http://127.0.0.1:9; npx --yes bats@1.11.1 tests/unit', '`npm_config_registry` set for npx'],
+    ['npm_config_userconfig=/tmp/x npx --yes bats@1.11.1 tests/unit', '`npm_config_userconfig` set for npx'],
+    ['env npm_config_script_shell=/tmp/x npx --yes bats@1.11.1 tests/unit', '`npm_config_script_shell` set for npx'],
+    ["bash -c 'npm_config_registry=http://127.0.0.1:9 npx --yes bats@1.11.1 tests/unit'", '`npm_config_registry` set for npx'],
     // a built-in formatter name is allowed only in the two formatter variables
     ['BATS_REPORT_FILENAME=tap bats tests/unit', 'BATS_REPORT_FILENAME'],
     ['BATS_PARALLEL_BINARY_NAME=tap bats tests/unit', 'BATS_PARALLEL_BINARY_NAME'],
