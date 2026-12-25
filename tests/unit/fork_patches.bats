@@ -255,11 +255,20 @@ STUB
 
 # Prints what the Renovate custom manager for dependency $1 captures as
 # currentValue in file $2, one line per match. Fails unless exactly one manager
-# names the dependency and its managerFilePatterns cover the file.
+# names the dependency, its managerFilePatterns cover the file and no
+# ignorePaths entry does (Renovate drops ignored files before matching).
 renovate_capture() {
     jq -rn --arg dep "$1" --arg file "$2" --rawfile text "${REPO_ROOT}/$2" \
         --slurpfile config "${REPO_ROOT}/renovate.json" '
-        [$config[0].customManagers[] | select(.depNameTemplate == $dep)] as $m
+        def glob_re: gsub("[.]"; "[.]") | gsub("[*][*]/"; "<dirs>") | gsub("/[*][*]"; "<tree>")
+            | gsub("[*]"; "[^/]*") | gsub("<dirs>"; "(.*/)?") | gsub("<tree>"; "(/.*)?")
+            | "^" + . + "$";
+        # Unset means the list from config:recommended applies, which ignores tests/.
+        if ($config[0] | has("ignorePaths") | not) then error("renovate.json sets no ignorePaths")
+        elif any($config[0].ignorePaths[]; glob_re as $g | $file | test($g))
+        then error("ignorePaths covers \($file)")
+        else . end
+        | [$config[0].customManagers[] | select(.depNameTemplate == $dep)] as $m
         | if ($m | length) != 1 then error("\($m | length) managers for \($dep)")
           elif ([$m[0].managerFilePatterns[] | .[1:-1] as $re | select($file | test($re))] | length) == 0
           then error("\($dep) does not cover \($file)")

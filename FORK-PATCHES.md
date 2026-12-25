@@ -165,12 +165,15 @@ stated condition under which it should be deleted).
 
 ### P9 - Renovate tracks the pinned check tool versions
 
-- **Files:** `renovate.json` (five `customManagers` entries), `tests/unit/fork_patches.bats` (P9).
+- **Files:** `renovate.json` (five `customManagers` entries, `ignorePaths`), `tests/unit/fork_patches.bats` (P9).
 - **What:** regex managers for the shellcheck and actionlint versions in `ci.yml` and
   `nightly-compliance.yml`, the just and yq versions in `tests/install-tools.sh`, and the
   `@stryker-mutator/core` version in `agent-tooling.yml`. No workflow file changes.
 - **Why:** these are plain strings that Renovate's built-in managers do not read, so nothing reported a
   newer release (#477).
+- **Ignored paths:** `config:recommended` ignores `**/tests/**`, which hides `tests/install-tools.sh`
+  from custom managers too. The top-level `ignorePaths` replaces the preset's list with the same entries
+  minus that one. It does not follow later changes to the preset's list.
 - **Checksums:** Renovate changes the version only. The shellcheck, actionlint, just and yq downloads are
   checked against a pinned SHA-256, so the required checks fail on the update until someone updates the
   hash in the same PR. The P9 test also requires `ci.yml` and `nightly-compliance.yml` to hold the same
