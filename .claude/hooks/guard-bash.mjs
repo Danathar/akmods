@@ -95,6 +95,11 @@
 //       names an integer variable, and `for r` over a nameref are refused).
 //       `command`'s own options do not hide the builtin behind them
 //       (`command -p printf -v HOME 1`).
+//   T8  an assignment, in any T7 form, to LD_* (the dynamic linker loads a
+//       library into any program), BASH_ENV (bash runs that file before a
+//       script such as bats), SHELLOPTS or PS4 (tracing runs the substitution
+//       in PS4); a BASH_FUNC_*%% operand of env (bash imports the function).
+//       `${NAME=word}` and `${NAME:=word}` count as assigning NAME (T3, T7).
 //   node
 //   N1  `node --test` with any option outside the test-runner allowlist, and
 //       node with NODE_OPTIONS or another NODE_* variable. `node --test` after a
@@ -649,14 +654,17 @@ function blockSettingsEnvOverwrite(what) {
 // file named git that the shell runs: `PATH=planted:$PATH git log` runs a
 // planted/git. All three are always exported, so a statement of its own
 // (`HOME=planted; git log -p`) reaches every later command too. A key `NAME+`
-// is the `NAME+=value` append form.
-const CONFIG_REACH_ENV = /^(HOME|XDG_CONFIG_HOME|PATH)\+?$/;
+// is the `NAME+=value` append form. LD_*, BASH_ENV, SHELLOPTS and PS4 make a
+// program that is run later load a library or run a file or substitution, so
+// they are refused in the same places.
+const CONFIG_REACH_ENV = /^(HOME|XDG_CONFIG_HOME|PATH|BASH_ENV|SHELLOPTS|PS4|LD_[A-Za-z0-9_]*)\+?$/;
 
 function blockConfigReach(what) {
     return block(
         `Blocked: \`${what}\` changes where git reads its global config (HOME, XDG_CONFIG_HOME) or which ` +
-            'program runs as git (PATH), so a folder a branch committed can make git run a program. ' +
-            'Run commands with the HOME and PATH you already have.'
+            'program runs as git (PATH), so a folder a branch committed can make git run a program. LD_*, ' +
+            'BASH_ENV, SHELLOPTS and PS4 likewise make git, bats or another program load or run code. ' +
+            'Run commands with the environment you already have.'
     );
 }
 
@@ -917,6 +925,22 @@ function filledInteger(words, integers) {
     // `read -an` attaches the array name to its option
     const names = operands.map((a) => variableName(a.replace(/^-[a-zA-Z]*?a(?=.)/, '')));
     return [...names, INPUT_ASSIGNERS.get(cmd)].find((name) => integers.has(name));
+}
+
+/**
+ * The names `${name=word}` and `${name:=word}` assign when name is unset (or, with the colon, empty).
+ * Single-quoted text is data and is skipped.
+ */
+function defaultedNames(command) {
+    const names = [];
+    const assigning = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?:?=/y;
+    walkExpanded(command, (text, i) => {
+        assigning.lastIndex = i;
+        const m = assigning.exec(text);
+        if (m) names.push(m[1]);
+        return undefined;
+    });
+    return names;
 }
 
 /** The first integer variable a `${name=word}` or `${name:=word}` assigns, or undefined. */
@@ -2872,6 +2896,13 @@ function checkSegment(words, state) {
         if (cmd === 'env') {
             for (let k = 1; k < w.length; k++) {
                 const a = w[k];
+                // T8: `BASH_FUNC_name%%=() {...}` is no shell identifier, so only env can set it.
+                if (a.startsWith('BASH_FUNC_')) {
+                    return block(
+                        `Blocked: \`env ${a}\` defines a shell function that bash imports, so a script such as bats ` +
+                            'runs it in place of the command it names. Run commands with the environment you already have.'
+                    );
+                }
                 if (isAssignment(a)) continue;
                 if (!a.startsWith('-')) break; // first word of the wrapped command
                 if (a === '-C' || a === '--chdir' || /^-C./.test(a) || a.startsWith('--chdir=')) moved = left = true;
@@ -3409,6 +3440,12 @@ export function checkCommand(command, state = {}) {
     state.namerefs = namerefNames(segments, state.namerefs);
     const assigned = assignedArithmeticRefusal(command, segments, state.integers);
     if (assigned) return assigned;
+    // T3, T7, T8: `: ${NAME:=word}` assigns NAME with no NAME=value word.
+    for (const name of defaultedNames(command)) {
+        const r = checkAssigned(name, `\${${name}:=...}`);
+        if (r) return r;
+        if (assignmentIsExported(name, state)) (state.exportedEnv ??= {})[name] = null;
+    }
     for (const sub of extractSubstitutions(command)) {
         const r = checkCommand(sub, state);
         if (r) return r;

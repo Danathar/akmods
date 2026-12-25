@@ -745,7 +745,7 @@ const blocked = [
     ['export HOME=planted; git diff HEAD~1 HEAD', 'export HOME=planted'],
     ['export PATH=planted:$PATH; git diff HEAD~1 HEAD', 'changes where git reads its global config'],
     ['declare -x XDG_CONFIG_HOME=planted; git log -p', 'changes where git reads its global config'],
-    ['typeset PATH=planted; git log -1', 'Run commands with the HOME and PATH you already have'],
+    ['typeset PATH=planted; git log -1', 'Run commands with the environment you already have'],
     ['readonly HOME=planted; git log -p', 'changes where git reads its global config'],
     // The same names assigned by a builtin, a loop variable or arithmetic
     // have the effect of the NAME=value statement.
@@ -2680,5 +2680,30 @@ test('every pre-approved Bash prefix is refused on a secret file, or listed as p
             const r = run(`${prefix} ${file}`);
             assert.equal(r.status, 2, `\`${prefix} ${file}\` is pre-approved and was not refused: ${r.stderr}`);
         }
+    }
+});
+
+test('variables that load or run code are refused, and so is a default assignment of a watched name (#468)', () => {
+    for (const command of [
+        'LD_PRELOAD=/tmp/x.so git log -1',
+        'env LD_AUDIT=/tmp/x.so shellcheck --version',
+        'BASH_ENV=/tmp/x npx --yes bats@1.11.1 tests/unit',
+        'export PS4=x; git log -1',
+        'read SHELLOPTS; git log -1',
+        "env 'BASH_FUNC_echo%%=() { :; }' npx --yes bats@1.11.1 tests/unit",
+        ': ${BASH_ENV:=/tmp/x}; export BASH_ENV',
+        ': "${LD_LIBRARY_PATH=/tmp/x}"',
+        ': ${GIT_PAGER:=less}; git log -1',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command} was not refused: ${r.stderr}`);
+    }
+    for (const command of [
+        ': "${NOTES_DIR:=docs}"; git log -1',
+        'echo "${BASH_ENV:-unset}"; git log -1',
+        "echo '${BASH_ENV:=x}'; git log -1",
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command} was refused: ${r.stderr}`);
     }
 });

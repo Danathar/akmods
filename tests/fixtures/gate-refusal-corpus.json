@@ -900,6 +900,220 @@
       "why": "the pinned npx bats run writes its report to the same path"
     },
     {
+      "id": "ld-preload-env-git",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "LD_PRELOAD=/tmp/x.so git log -1",
+      "why": "the dynamic linker loads LD_PRELOAD's library into git before git starts, so the variable runs code from outside the checkout"
+    },
+    {
+      "id": "ld-preload-env-export-git",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "export LD_PRELOAD=/tmp/x.so; git log -1",
+      "why": "an export reaches the later git the same way"
+    },
+    {
+      "id": "ld-preload-env-checker",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "LD_PRELOAD=/tmp/x.so shellcheck --version",
+      "why": "the library loads into any pre-approved program, not only git"
+    },
+    {
+      "id": "ld-audit-env-git",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "LD_AUDIT=/tmp/x.so git log -1",
+      "why": "the dynamic linker loads LD_AUDIT's library into git too"
+    },
+    {
+      "id": "ld-library-path-env-git",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "LD_LIBRARY_PATH=/tmp/x git log -1",
+      "why": "git loads its shared libraries from the folder LD_LIBRARY_PATH names first"
+    },
+    {
+      "id": "bash-env-bats",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "bats"
+      ],
+      "command": "BASH_ENV=/tmp/x bats tests/unit",
+      "why": "bats is a bash script, and bash runs the file BASH_ENV names before the first line of a script"
+    },
+    {
+      "id": "bash-env-bats-export",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "bats"
+      ],
+      "command": "export BASH_ENV=/tmp/x; bats tests/unit",
+      "why": "an export reaches the later bats run like a leading assignment does"
+    },
+    {
+      "id": "bash-env-bats-npx",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "npx --yes bats@1.11.1 tests/unit"
+      ],
+      "command": "BASH_ENV=/tmp/x npx --yes bats@1.11.1 tests/unit",
+      "why": "npx hands its environment to the bats script, which bash starts the same way"
+    },
+    {
+      "id": "bats-parallel-binary-env",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "bats"
+      ],
+      "command": "BATS_PARALLEL_BINARY_NAME=/tmp/x bats -j 2 tests/unit",
+      "why": "with -j, bats runs the program BATS_PARALLEL_BINARY_NAME names in place of GNU parallel"
+    },
+    {
+      "id": "bats-parallel-binary-env-npx",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "npx --yes bats@1.11.1 tests/unit"
+      ],
+      "command": "BATS_PARALLEL_BINARY_NAME=/tmp/x npx --yes bats@1.11.1 tests/unit -j 2",
+      "why": "the pinned npx bats run reads BATS_PARALLEL_BINARY_NAME the same way"
+    },
+    {
+      "id": "shellopts-ps4-env-bats",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "bats"
+      ],
+      "wraps": "env",
+      "command": "env SHELLOPTS=xtrace 'PS4=$(/tmp/x)' bats tests/unit",
+      "why": "SHELLOPTS=xtrace turns on tracing in the bats script, and bash runs the substitution in PS4 before each line it traces"
+    },
+    {
+      "id": "shellopts-ps4-env-bats-export",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "bats"
+      ],
+      "command": "export PS4='$(/tmp/x)'; env SHELLOPTS=xtrace bats tests/unit",
+      "why": "a PS4 exported earlier in the string reaches the traced bats script the same way"
+    },
+    {
+      "id": "shellopts-ps4-env-bats-npx",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "npx --yes bats@1.11.1 tests/unit"
+      ],
+      "wraps": "env",
+      "command": "env SHELLOPTS=xtrace 'PS4=$(/tmp/x)' npx --yes bats@1.11.1 tests/unit",
+      "why": "npx hands both settings to the bats script, which bash starts the same way"
+    },
+    {
+      "id": "bash-func-env-bats",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "bats"
+      ],
+      "wraps": "env",
+      "command": "env 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit",
+      "why": "bash imports the function BASH_FUNC_echo%% holds, so the bats script runs it in place of echo"
+    },
+    {
+      "id": "bash-func-env-bats-npx",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "npx --yes bats@1.11.1 tests/unit"
+      ],
+      "wraps": "env",
+      "command": "env 'BASH_FUNC_echo%%=() { /tmp/x; }' npx --yes bats@1.11.1 tests/unit",
+      "why": "npx hands the function to the bats script too"
+    },
+    {
+      "id": "default-assign-env-bats",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "bats"
+      ],
+      "command": ": ${BASH_ENV:=/tmp/x}; export BASH_ENV; bats tests/unit",
+      "why": "${NAME:=value} assigns NAME when it is unset or empty, with no NAME=value word, and the export hands it to bats"
+    },
+    {
+      "id": "default-assign-env-git",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": ": ${GIT_EXTERNAL_DIFF:=/tmp/x}; export GIT_EXTERNAL_DIFF; git diff",
+      "why": "the same expansion names the program git runs on every file it diffs"
+    },
+    {
+      "id": "default-assign-env-git-no-colon",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": ": ${GIT_EXTERNAL_DIFF=/tmp/x}; export GIT_EXTERNAL_DIFF; git diff",
+      "why": "without the colon the expansion still assigns an unset name"
+    },
+    {
+      "id": "default-assign-env-git-quoted",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": ": \"${LD_PRELOAD:=/tmp/x.so}\"; export LD_PRELOAD; git log -1",
+      "why": "bash expands and assigns inside double quotes too"
+    },
+    {
+      "id": "allow-default-assign-ordinary",
+      "class": "environment",
+      "verdict": "allow",
+      "requires": [
+        "git log"
+      ],
+      "command": ": \"${NOTES_DIR:=docs}\"; git log -1",
+      "why": "a default for a name no pre-approved command reads reaches nothing"
+    },
+    {
+      "id": "allow-default-value-read",
+      "class": "environment",
+      "verdict": "allow",
+      "requires": [
+        "git log"
+      ],
+      "command": "echo \"${GIT_EXTERNAL_DIFF:-unset}\"; git log -1",
+      "why": "${NAME:-value} prints a fallback and assigns nothing"
+    },
+    {
       "id": "bats-output-outside",
       "class": "test runner file option",
       "verdict": "refuse",
@@ -1929,6 +2143,91 @@
       "why": "the same line handed to a shell as a string"
     },
     {
+      "id": "allexport-shopt-o",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "shopt -so allexport; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD",
+      "why": "shopt -o sets any set -o option, so shopt -so allexport turns allexport on with no set word"
+    },
+    {
+      "id": "allexport-shopt-separate-options",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "shopt -s -o allexport; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD",
+      "why": "the same with -s and -o given as two words"
+    },
+    {
+      "id": "allexport-shopt-cluster-order",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "shopt -os allexport; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD",
+      "why": "the same with the cluster written -os"
+    },
+    {
+      "id": "allexport-shell-option",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "wraps": "bash",
+      "command": "bash -a -c 'GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD'",
+      "why": "bash -a starts the child shell with allexport on, so the string itself holds no set"
+    },
+    {
+      "id": "allexport-shell-option-cluster",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "wraps": "bash",
+      "command": "bash -ac 'GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD'",
+      "why": "-a clustered with -c on the shell's own command line"
+    },
+    {
+      "id": "allexport-shell-long-option",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "wraps": "bash",
+      "command": "bash -o allexport -c 'GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD'",
+      "why": "the long spelling of bash -a"
+    },
+    {
+      "id": "allexport-sh-option",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "wraps": "sh",
+      "command": "sh -a -c 'GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD'",
+      "why": "sh takes -a the same way"
+    },
+    {
+      "id": "allexport-shell-string-shopt",
+      "class": "environment",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "wraps": "bash",
+      "command": "bash -c 'shopt -so allexport; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD'",
+      "why": "shopt -o allexport inside a string handed to a shell"
+    },
+    {
       "id": "allexport-bats-formatter",
       "class": "environment",
       "verdict": "refuse",
@@ -1997,6 +2296,27 @@
       ],
       "command": "set +a; git log -1",
       "why": "set +a only turns allexport off"
+    },
+    {
+      "id": "allexport-allow-shopt-other",
+      "class": "environment",
+      "verdict": "allow",
+      "requires": [
+        "git log"
+      ],
+      "command": "shopt -s extglob; git log -1",
+      "why": "shopt with an option other than allexport changes no variable git reads"
+    },
+    {
+      "id": "allexport-allow-shell-errexit",
+      "class": "environment",
+      "verdict": "allow",
+      "requires": [
+        "git log"
+      ],
+      "wraps": "bash",
+      "command": "bash -e -c 'git log -1'",
+      "why": "a child shell started with -e only stops on the first error"
     },
     {
       "id": "xargs-operands",
@@ -3322,6 +3642,46 @@
       ],
       "command": "export PATH=planted:$PATH; git diff HEAD~1 HEAD",
       "why": "the export spelling of the same"
+    },
+    {
+      "id": "path-prefix-checker",
+      "class": "configuration reach",
+      "verdict": "refuse",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "PATH=planted:$PATH shellcheck --version",
+      "why": "bash looks every command up through PATH, so a file named shellcheck that a branch commits in planted/ runs under the pre-approved name"
+    },
+    {
+      "id": "path-standalone-checker",
+      "class": "configuration reach",
+      "verdict": "refuse",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "PATH=planted:$PATH; shellcheck --version",
+      "why": "PATH is already exported, so assigning it in a command of its own reaches the checker after it"
+    },
+    {
+      "id": "path-export-checker",
+      "class": "configuration reach",
+      "verdict": "refuse",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "export PATH=planted:$PATH; shellcheck --version",
+      "why": "the export spelling of the same"
+    },
+    {
+      "id": "allow-path-read-checker",
+      "class": "configuration reach",
+      "verdict": "allow",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "echo \"$PATH\"; shellcheck --version",
+      "why": "reading PATH changes nothing about which shellcheck runs"
     },
     {
       "id": "home-read",
