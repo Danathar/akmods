@@ -60,7 +60,7 @@ unpinned everywhere. The `mutation` job in `agent-tooling.yml` does that audit o
 
 - **What it mutates:** only the added and changed lines (`git diff -U0 <base>...HEAD`) of
   `.claude/hooks/*.mjs` and `scripts/*.mjs`. Tests are never mutated.
-- **Which tests it runs:** [StrykerJS](https://stryker-mutator.io/) `@stryker-mutator/core` 10.0.0 with its
+- **Which tests it runs:** [StrykerJS](https://stryker-mutator.io/) `@stryker-mutator/core` (version pinned in `.github/workflows/agent-tooling.yml`) with its
   built-in `command` test runner, so the tests stay plain `node --test` files. Hook files run against
   `node --test .claude/hooks/tests/guard-bash.test.mjs scripts/tests/gate-refusal-corpus.test.mjs`; a script
   `scripts/<name>.mjs` runs against `scripts/tests/<name>.test.mjs`, and a changed script without one is
