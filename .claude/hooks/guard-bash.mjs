@@ -149,7 +149,9 @@
 //       outside it (bats writes there; `-o tests/out` is fine); the
 //       BATS_FORMATTER, BATS_REPORT_FORMATTER, BATS_REPORT_FILENAME,
 //       BATS_REPORT_OUTPUT_DIR and BATS_PARALLEL_BINARY_NAME variables, in front
-//       of bats or npx bats or exported earlier, on the same terms.
+//       of bats or npx bats or exported earlier, on the same terms; in front of
+//       npx bats or exported earlier, NODE_OPTIONS and the other NODE_* variables
+//       N1 refuses, and any npm_config_* variable, in either case.
 //       A redirection that writes a file on any pre-approved command (shellcheck,
 //       jq, yq, actionlint, bats, `bash -n`, `just --list` and the other read
 //       forms of just; git is covered by K1 below): `shellcheck --version >FILE`
@@ -2002,11 +2004,32 @@ function checkBatsOutside(args) {
     return null;
 }
 
+// npm reads any of its settings from a variable with this prefix, in either case.
+const NPM_CONFIG_ENV = /^npm_config_/i;
+
+/**
+ * npx runs before bats does. It is a node program, so NODE_OPTIONS can load a
+ * file into it, and an npm setting can pick the server bats is downloaded from
+ * (registry, or userconfig, a file that sets it) or the program npx starts bats
+ * through (script_shell). Every npm setting is refused: a list of the harmful
+ * ones would have to follow npm's own.
+ */
+function checkNpxEnv(env) {
+    const key = Object.keys(env).find((k) => NPM_CONFIG_ENV.test(k) || (/^NODE_/.test(k) && !SAFE_ENV.has(k)));
+    if (key === undefined) return null;
+    return block(
+        `Blocked: \`${key}\` set for npx; NODE_* variables can load code into npx, and npm_config_* variables can ` +
+            'change where it downloads bats from or which program it starts bats with. The npx bats run is ' +
+            'pre-approved, so nothing would ask first. Run it without that variable.'
+    );
+}
+
 /** npx: check the bats command line when npx runs bats (and C1 when the directory may have changed). */
 function checkNpx(args, moved = false, stdinFrom = undefined, env = {}, outs = []) {
     const at = args.findIndex((a) => /^bats(@[^/\s]*)?$/.test(a));
     if (at === -1) return null;
     return (
+        checkNpxEnv(env) ??
         checkBatsEnv(env) ??
         checkBats(args.slice(at + 1)) ??
         checkSecretRead('bats', args.slice(at + 1), stdinFrom) ??
@@ -2695,10 +2718,13 @@ function checkUnlistedProgram(w, inlineEnv, state) {
     return null;
 }
 
-/** Whether an exported variable is one a later git, node, just or bats reads as a risk (`NAME+` is `NAME+=`). */
+/** Whether an exported variable is one a later git, node, just, bats or npx reads as a risk (`NAME+` is `NAME+=`). */
 function exportIsWatched(name) {
     const watched = name.replace(/\+$/, '');
-    return /^(GIT_CONFIG_|GIT_SSH)/i.test(watched) || WATCHED_ENV.test(watched) || JUST_ENV.test(watched) || BATS_ENV.test(name);
+    return (
+        /^(GIT_CONFIG_|GIT_SSH)/i.test(watched) || WATCHED_ENV.test(watched) || JUST_ENV.test(watched) ||
+        BATS_ENV.test(name) || NPM_CONFIG_ENV.test(watched)
+    );
 }
 
 /**
