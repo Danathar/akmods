@@ -152,7 +152,10 @@ Writes and host safety:
   that name another repository's URL; changes to settings, secrets, rulesets or
   workflow enablement even here; `gh` command groups it does not know; GraphQL
   mutations; and opening a pull request without `--base main` and
-  `--head <branch>`.
+  `--head <branch>`. `GH_REPO` counts as that target, but two exported values
+  that differ count as none, since the later `export` may sit in a subshell, a
+  function or a branch that does not run; this also refuses a real re-export to
+  `Danathar/akmods`.
 - **Pushes and remotes:** `git push` that forces, mirrors, deletes remote refs,
   uses `--repo`, or names no remote or one other than `origin`; and
   `git remote` or `git config` changes that could redirect a push or its

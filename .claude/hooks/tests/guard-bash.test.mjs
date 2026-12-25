@@ -458,6 +458,13 @@ const allowed = [
     'i=1; a[i]=y; echo $((i + 1)); git status',
     'v="HOME==1 PATH!=2"; git status',
     'export FOO=$(pwd); git status',
+    // one exported GH_REPO value, however often it is set, and a value in front of gh (#465)
+    'export GH_REPO=Danathar/akmods; export GH_REPO=Danathar/akmods; gh issue close 3',
+    'export GH_REPO=Danathar/akmods FOO=not-a-repo; gh issue close 3',
+    'export GH_REPO=Danathar/akmods; export GH_REPO+=; gh issue close 3',
+    'export GH_REPO+=Danathar/akmods; gh issue close 3',
+    'GH_REPO+=Danathar/akmods gh issue close 3',
+    'export GH_REPO=ublue-os/akmods; export GH_REPO=Danathar/akmods; GH_REPO=Danathar/akmods gh issue close 3',
     'local -a files; local n=$(wc -l < f); echo "$n"',
     'msg="(at $PWD)"; echo "$msg"',
 ];
@@ -466,6 +473,17 @@ const allowed = [
 const blocked = [
     // --- G1: gh writes need --repo Danathar/akmods; upstream is read-only ---
     ['gh issue create --title t', 'no --repo'],
+    // a second export may sit in a subshell, a function or a skipped branch, so two values are none (#465)
+    ['export GH_REPO=ublue-os/akmods; (export GH_REPO=Danathar/akmods); gh pr create --base main --head x', 'count as none'],
+    ['export GH_REPO=ublue-os/akmods; f() { export GH_REPO=Danathar/akmods; }; gh issue close 3', 'count as none'],
+    ['export GH_REPO=ublue-os/akmods; false && export GH_REPO=Danathar/akmods; gh issue close 3', 'count as none'],
+    ['export GH_REPO=ublue-os/akmods; (declare -x GH_REPO=Danathar/akmods); gh issue close 3', 'count as none'],
+    ['export GH_REPO=ublue-os/akmods; f() { typeset -x GH_REPO=Danathar/akmods; }; gh issue close 3', 'count as none'],
+    ['set -a; export GH_REPO=ublue-os/akmods; (readonly GH_REPO=Danathar/akmods); gh issue close 3', 'count as none'],
+    ['export GH_REPO=Danathar/akmods; (export GH_REPO+=-x); gh issue close 3', 'count as none'],
+    ['export GH_REPO=ublue-os/akmods; (export GH_REPO=Danathar/akmods); (export GH_REPO=Danathar/akmods); gh issue close 3', 'count as none'],
+    ['export GH_REPO=x; (export GH_REPO=y); GH_REPO+=Danathar/akmods gh issue close 3', 'count as none'],
+    ['export GH_REPO=ublue-os/akmods; export GH_REPO=Danathar/akmods; gh issue close 3', 'count as none'],
     ['gh pr create --repo ublue-os/akmods --base main --head x', 'read-only upstream'],
     ['gh issue comment 1 -R ublue-os/akmods --body x', 'read-only upstream'],
     ['GH_REPO=ublue-os/akmods gh issue create --title t', 'read-only upstream'],

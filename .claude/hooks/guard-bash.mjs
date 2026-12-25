@@ -542,7 +542,8 @@ function checkGh(args, envRepo) {
     }
 
     if (target === null) {
-        return block(`Blocked: \`gh ${group} ${action}\` has no --repo/-R/GH_REPO; gh would resolve the repository from git remotes or its default.`);
+        return block(`Blocked: \`gh ${group} ${action}\` has no --repo/-R/GH_REPO; gh would resolve the repository from git remotes or its default. ` +
+            'Two different exported GH_REPO values count as none.');
     }
     if (!isTarget(target)) {
         return block(
@@ -2716,6 +2717,12 @@ function recordAssigned(name, value, state) {
     env[name] = Object.hasOwn(env, name) && env[name] !== value ? null : value;
 }
 
+/** T3: records an exported GH_REPO. As in recordAssigned(), two values that differ are unknown (null). */
+function recordGhRepo(value, state) {
+    const known = state.exportedGhRepo;
+    state.exportedGhRepo = known === undefined || known === value ? value : null;
+}
+
 /** The variable a `read`/`printf -v`/`for`-style operand assigns: its name without a subscript, or null for an option. */
 function assignedVariable(operand) {
     const m = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(operand);
@@ -3005,8 +3012,8 @@ function checkSegment(words, state) {
     ) {
         for (const a of args) {
             if (a.startsWith('-') || a.startsWith('+')) continue;
-            if (a.startsWith('GH_REPO=')) state.exportedGhRepo = a.slice(8);
-            if (a.startsWith('GH_REPO+=')) state.exportedGhRepo = (state.exportedGhRepo ?? '') + a.slice(9);
+            if (a.startsWith('GH_REPO=')) recordGhRepo(a.slice(8), state);
+            if (a.startsWith('GH_REPO+=')) recordGhRepo((state.exportedGhRepo ?? '') + a.slice(9), state);
             // (PATH is not tracked: this repository has no stub exemption.)
             // `export NAME` without a value exports an earlier assignment: value unknown (null).
             const eq = a.indexOf('=');
@@ -3034,10 +3041,9 @@ function checkSegment(words, state) {
     if (cmd === 'gh') {
         // `GH_REPO+=-x gh ...` appends to the repository gh would otherwise use.
         const appended = inlineEnv['GH_REPO+'];
-        const envRepo =
-            appended === undefined
-                ? (inlineEnv.GH_REPO ?? state.exportedGhRepo ?? null)
-                : `${inlineEnv.GH_REPO ?? state.exportedGhRepo ?? ''}${appended}`;
+        const base = inlineEnv.GH_REPO ?? state.exportedGhRepo;
+        // an unknown value (null) stays unknown when appended to
+        const envRepo = appended === undefined || base === null ? (base ?? null) : `${base ?? ''}${appended}`;
         return checkGh(args, envRepo);
     }
     if (cmd === 'git') {
