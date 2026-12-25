@@ -543,7 +543,7 @@ function checkGh(args, envRepo) {
 
     if (target === null) {
         return block(`Blocked: \`gh ${group} ${action}\` has no --repo/-R/GH_REPO; gh would resolve the repository from git remotes or its default. ` +
-            'An exported GH_REPO counts only when the command starts with that export, and one that a later command changes or removes counts as none.');
+            'An exported GH_REPO counts only when the command starts with that export and has no `&` other than in `&&` or a redirection (a quoted one counts too), and one that a later command changes or removes counts as none.');
     }
     if (!isTarget(target)) {
         return block(
@@ -2746,12 +2746,14 @@ function loseGhRepo(state) {
 const PLAIN_QUOTED = String.raw`'[^'\n]*'|"[^"$\x60\\\n]*"`;
 const PLAIN_WORD = String.raw`(?:${PLAIN_QUOTED}|[^\s;&|()<>'"\x60$#\\])*`;
 const COMMENT = String.raw`(?:(?<![^\s;])#[^\n]*)?`;
+// A comment is matched only up to its newline: one that could also end at a `;` inside it would give the
+// repeat below two ways to read each line, and the search time would double with every such line.
 // A command that cannot open a subshell, a group, a branch, a loop, a list or a here-document.
 const PLAIN_COMMAND =
     String.raw`(?![ \t]*(?:if|for|while|until|case|select|function|coproc|time|!)(?![^\s;]))` +
     String.raw`(?:${PLAIN_QUOTED}|<<<|[^;&|(){}<>'"\x60$#\n\\])*`;
 const LEADING_GH_EXPORT = new RegExp(
-    String.raw`^(?:${PLAIN_COMMAND}${COMMENT}[;\n])*[ \t]*(?:export|(?:declare|typeset)[ \t]+-x)` +
+    String.raw`^(?:${PLAIN_COMMAND}(?:[;\n]|(?<![^\s;])#[^\n]*\n))*[ \t]*(?:export|(?:declare|typeset)[ \t]+-x)` +
         String.raw`(?:[ \t]+[A-Za-z_]\w*\+?=${PLAIN_WORD})*?[ \t]+GH_REPO\+?=${PLAIN_WORD}` +
         String.raw`(?:[ \t]+[A-Za-z_]\w*\+?=${PLAIN_WORD})*[ \t]*(?:$|[;\n]|&&|${COMMENT}\n)`
 );
@@ -2799,7 +2801,7 @@ function checkSegment(words, state) {
     const dropGhRepo = () => {
         delete inlineEnv.GH_REPO;
         delete inlineEnv['GH_REPO+'];
-        state = Object.assign(Object.create(state), { exportedGhRepo: undefined });
+        state = Object.assign(Object.create(state), { exportedGhRepo: undefined, ghRepoSure: undefined });
     };
     // The GH_REPO this command runs with: one in front of it, else the exported one. null is unknown,
     // as is an export that may not have run.

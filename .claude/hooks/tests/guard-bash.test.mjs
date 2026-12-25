@@ -511,6 +511,12 @@ const blocked = [
     ['export -n GH_REPO=Danathar/akmods; gh issue close 3', 'no --repo'],
     ['set -a; declare +x GH_REPO=Danathar/akmods; gh issue close 3', 'no --repo'],
     ['export GH_REPO=Danathar/akmods; env -u GH_REPO gh issue close 3', 'no --repo'],
+    ['export GH_REPO=Danathar/akmods; env -u GH_REPO bash -c "(export GH_REPO=Danathar/akmods); gh issue close 3"', 'counts as none'],
+    // a quoted & is not told apart from a background one
+    ['export GH_REPO=Danathar/akmods; gh issue comment 3 --body "Q&A"', 'quoted one counts too'],
+    // a `;` inside a comment does not end it
+    ['# note; export GH_REPO=Danathar/akmods\n(export GH_REPO=Danathar/akmods); gh issue close 3', 'counts as none'],
+    ['# step one; then two\n'.repeat(500) + 'git push --force origin main', 'force'],
     ['export GH_REPO=Danathar/akmods; env -uGH_REPO gh issue close 3', 'no --repo'],
     ['export GH_REPO=Danathar/akmods; env --unset GH_REPO gh issue close 3', 'no --repo'],
     ['export GH_REPO=Danathar/akmods; env --unset=GH_REPO gh issue close 3', 'no --repo'],

@@ -160,7 +160,9 @@ Writes and host safety:
   and `exec -c` run their command without it. An exported one counts only when
   the command starts with that export, after plain commands separated by `;` or
   newlines: behind `&&`, `(`, `if` and the like it may never run, and `gh` would
-  pick the upstream repository.
+  pick the upstream repository. It also does not count when the command holds
+  a `&` other than in `&&` or a redirection, even a quoted one; use `--repo`
+  there.
 - **Pushes and remotes:** `git push` that forces, mirrors, deletes remote refs,
   uses `--repo`, or names no remote or one other than `origin`; and
   `git remote` or `git config` changes that could redirect a push or its
