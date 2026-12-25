@@ -2172,6 +2172,11 @@ const approvedWriteAllowed = [
     'MY_NODE_OPTIONS=--require=/tmp/x.js npx --yes bats@1.11.1 tests/unit',
     'npm_config_registry=http://127.0.0.1:9 bats tests/unit',
     'export npm_config_registry=http://127.0.0.1:9; git log -1',
+    'MY_PREFIX=/tmp/x npx --yes bats@1.11.1 tests/unit',
+    'PREFIX_DIR=/tmp/x npx --yes bats@1.11.1 tests/unit',
+    'PREFIX=/tmp/x bats tests/unit',
+    'export PREFIX=/tmp/x; git log -1',
+    'PREFIX=/tmp/x; npx --yes bats@1.11.1 tests/unit',
     // a descriptor copy writes no file, so a group may still merge its streams
     '{ shellcheck --version; } 2>&1',
     // set without -a, or turning it off, exports nothing a later command reads
@@ -2280,10 +2285,17 @@ const approvedWriteBlocked = [
     ['set -a; npm_config_registry=http://127.0.0.1:9; npx --yes bats@1.11.1 tests/unit', '`npm_config_registry` set for npx'],
     [
         'npm_config_userconfig=/tmp/x npx --yes bats@1.11.1 tests/unit',
-        '`npm_config_userconfig` set for npx; NODE_* variables can load code into npx, and npm_config_* variables can ' +
-            'change where it downloads bats from or which program it starts bats with. The npx bats run is ' +
-            'pre-approved, so nothing would ask first. Run it without that variable.',
+        '`npm_config_userconfig` set for npx; NODE_* variables can load code into npx, and npm_config_* variables and ' +
+            'PREFIX (which picks the npmrc npm reads) can change where it downloads bats from or which program it ' +
+            'starts bats with. The npx bats run is pre-approved, so nothing would ask first. Run it without that variable.',
     ],
+    // PREFIX moves the global npmrc npm reads (#472)
+    ['PREFIX=/tmp/x npx --yes bats@1.11.1 tests/unit', '`PREFIX` set for npx'],
+    ['PREFIX+=/tmp/x npx --yes bats@1.11.1 tests/unit', 'set for npx'],
+    ['env PREFIX=/tmp/x npx --yes bats@1.11.1 tests/unit', '`PREFIX` set for npx'],
+    ["bash -c 'PREFIX=/tmp/x npx --yes bats@1.11.1 tests/unit'", '`PREFIX` set for npx'],
+    ['export PREFIX=/tmp/x; npx --yes bats@1.11.1 tests/unit', '`PREFIX` set for npx'],
+    ['set -a; PREFIX=/tmp/x; npx --yes bats@1.11.1 tests/unit', '`PREFIX` set for npx'],
     ['env npm_config_script_shell=/tmp/x npx --yes bats@1.11.1 tests/unit', '`npm_config_script_shell` set for npx'],
     ["bash -c 'npm_config_registry=http://127.0.0.1:9 npx --yes bats@1.11.1 tests/unit'", '`npm_config_registry` set for npx'],
     // a built-in formatter name is allowed only in the two formatter variables
@@ -2357,6 +2369,7 @@ const exportedAlready = [
     [{ NODE_OPTIONS: '' }, 'NODE_OPTIONS=--import=/tmp/evil.mjs; node --test', 'NODE_OPTIONS'],
     [{ JUST_JUSTFILE: 'Justfile' }, 'JUST_JUSTFILE=/tmp/evil; just --evaluate', 'JUST_JUSTFILE'],
     [{ BATS_FORMATTER: 'tap' }, 'BATS_FORMATTER=/tmp/evil; bats tests/unit', 'BATS_FORMATTER'],
+    [{ PREFIX: '/usr' }, 'PREFIX=/tmp/x; npx --yes bats@1.11.1 tests/unit', 'PREFIX'],
     // exported earlier on the same line, then changed
     [{}, 'export BATS_FORMATTER=tap; BATS_FORMATTER=/tmp/evil; bats tests/unit', 'BATS_FORMATTER'],
     [DIFF, 'f() { local -x GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD; }; f', 'GIT_EXTERNAL_DIFF'],
