@@ -268,10 +268,11 @@ Git commands that could run a program, or read or write a file:
   back). A variable that is already exported stays exported when it is assigned
   again, so those same assignments are also refused without allexport for a
   variable the session or the same line already exports, and always for a pager
-  or editor variable (`GIT_EDITOR=/tmp/evil; git commit --amend`). An assignment
-  without `export`, or a `local`, may sit in a subshell, a function or a branch
-  that does not run, so one that differs from the value recorded before it leaves
-  the variable unknown, which is refused. Commit identity,
+  or editor variable (`GIT_EDITOR=/tmp/evil; git commit --amend`). Any
+  later assignment, with or without `export`, may sit in a subshell, a function or
+  a branch that does not run, so one that differs from the value recorded before it
+  leaves the variable unknown, which is refused, even when it is a real re-export
+  to a harmless value (`export GIT_EDITOR=vim; export GIT_EDITOR=true`). Commit identity,
   a few harmless switches, and a pager or editor set to a no-op such as `cat`
   pass.
 - **Removing the settings environment:** `.claude/settings.json` sets
