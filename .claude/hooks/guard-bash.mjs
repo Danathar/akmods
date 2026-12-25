@@ -151,7 +151,7 @@
 //       BATS_REPORT_OUTPUT_DIR and BATS_PARALLEL_BINARY_NAME variables, in front
 //       of bats or npx bats or exported earlier, on the same terms; in front of
 //       npx bats or exported earlier, NODE_OPTIONS and the other NODE_* variables
-//       N1 refuses, any npm_config_* variable, in either case, and PREFIX.
+//       N1 refuses, any npm_config_* variable, in either case, PREFIX and DESTDIR.
 //       A redirection that writes a file on any pre-approved command (shellcheck,
 //       jq, yq, actionlint, bats, `bash -n`, `just --list` and the other read
 //       forms of just; git is covered by K1 below): `shellcheck --version >FILE`
@@ -2006,16 +2006,17 @@ function checkBatsOutside(args) {
 
 // npm reads any of its settings from a variable with this prefix, in either case.
 const NPM_CONFIG_ENV = /^npm_config_/i;
-// npm takes its global folder from PREFIX and reads settings from etc/npmrc in it (`NAME+` is `NAME+=`).
-const NPM_PREFIX_ENV = /^PREFIX\+?$/;
+// npm takes its global folder from PREFIX, or without it puts DESTDIR in front of the default one, and reads
+// settings from etc/npmrc in it (`NAME+` is `NAME+=`).
+const NPM_PREFIX_ENV = /^(?:PREFIX|DESTDIR)\+?$/;
 
 /**
  * npx runs before bats does. It is a node program, so NODE_OPTIONS can load a
  * file into it, and an npm setting can pick the server bats is downloaded from
  * (registry, or userconfig, a file that sets it) or the program npx starts bats
  * through (script_shell). Every npm setting is refused: a list of the harmful
- * ones would have to follow npm's own. PREFIX is refused because it moves the
- * global npmrc, which can set the same things.
+ * ones would have to follow npm's own. PREFIX and DESTDIR are refused because
+ * each moves the global npmrc, which can set the same things.
  */
 function checkNpxEnv(env) {
     const key = Object.keys(env).find(
@@ -2024,7 +2025,7 @@ function checkNpxEnv(env) {
     if (key === undefined) return null;
     return block(
         `Blocked: \`${key}\` set for npx; NODE_* variables can load code into npx, and npm_config_* variables and ` +
-            'PREFIX (which picks the npmrc npm reads) can change where it downloads bats from or which program it ' +
+            'PREFIX or DESTDIR (which pick the npmrc npm reads) can change where it downloads bats from or which program it ' +
             'starts bats with. The npx bats run is pre-approved, so nothing would ask first. Run it without that variable.'
     );
 }
