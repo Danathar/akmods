@@ -116,7 +116,10 @@ stated condition under which it should be deleted).
   `Coverage gate` check unless it is exempted in `.coverage-thresholds.json`.
 - **Corpus:** `tests/fixtures/gate-refusal-corpus.json` stays byte-for-byte aligned with
   `atomic-image-builder`; its pinned hash and runner include rows with an
-  outside-checkout working directory.
+  outside-checkout working directory. The nightly compare also accepts any version
+  `atomic-image-builder` committed in the last 7 days, because a change there lands here as a sync
+  pull request some time later (owner decision, Danathar/atomic-image-builder#966). The copy is
+  still never edited by hand.
 
 ### P6 — No nvidia targets and no OGC kernel flavors
 
