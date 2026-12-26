@@ -14,7 +14,7 @@ set -euo pipefail
 
 JUST_VERSION="1.60.0"
 JUST_SHA256="c8f0c3c43a4ad4061857a491dce23427f2828f24cff2ebb6dd8d8024ba79a131"
-YQ_VERSION="v4.54.1"
+YQ_VERSION="v4.55.1"
 YQ_SHA256="8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f"
 
 if [[ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]]; then
