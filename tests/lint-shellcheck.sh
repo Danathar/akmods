@@ -17,7 +17,7 @@ while IFS= read -r -d '' f; do
         *.sh | *.bash | *.bats) ;;
         *)
             # Extensionless scripts: only those with a shell shebang.
-            head -n1 "${f}" 2>/dev/null | grep -qE '^#!.*(ba)?sh' || continue
+            grep -qE '^#!.*(ba)?sh' < <(head -n1 "${f}" 2>/dev/null) || continue
             ;;
     esac
     case "${f}" in
