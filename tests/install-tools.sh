@@ -14,8 +14,8 @@ set -euo pipefail
 
 JUST_VERSION="1.58.0"
 JUST_SHA256="4a5cc2f53e6f0f8c59092a6cc38291eb729d46a7dd95d3ae582008881b84931d"
-YQ_VERSION="v4.54.1"
-YQ_SHA256="8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f"
+YQ_VERSION="v4.55.1"
+YQ_SHA256="6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9"
 
 if [[ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]]; then
     echo "install-tools.sh only has pinned checksums for linux/x86_64." >&2
