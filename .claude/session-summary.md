@@ -84,7 +84,7 @@ Entry format:
   `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` secret exists, so their agent
   step is skipped.
 - **Local tooling:** the Justfile now has `set lists` (from upstream), which
-  just < 1.57 rejects; tests and CI use the pinned just 1.58.0 from
+  just < 1.57 rejects; tests and CI use the pinned just 1.60.0 from
   `tests/install-tools.sh`. Bare `node --test` skips dot-directories;
   `scripts/tests/dot-claude.test.mjs` imports the `.claude/` tests so it runs
   all of them.
