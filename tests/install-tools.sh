@@ -5,15 +5,15 @@
 # Why pinned and not the distro packages:
 #   * The Justfile uses `set lists` (added upstream so `which()` keeps working
 #     on `just` >= 1.57), which older releases reject ("Unknown setting
-#     `lists`"). 1.58.0 is the release verified to evaluate this Justfile.
+#     `lists`"). 1.60.0 is the release verified to evaluate this Justfile.
 #   * The Justfile passes `--yaml-fix-merge-anchor-to-spec` to yq, which only
 #     mikefarah/yq (Go) understands, and only in recent releases.
 #
 # Usage: tests/install-tools.sh [dest-dir]
 set -euo pipefail
 
-JUST_VERSION="1.58.0"
-JUST_SHA256="4a5cc2f53e6f0f8c59092a6cc38291eb729d46a7dd95d3ae582008881b84931d"
+JUST_VERSION="1.60.0"
+JUST_SHA256="c8f0c3c43a4ad4061857a491dce23427f2828f24cff2ebb6dd8d8024ba79a131"
 YQ_VERSION="v4.54.1"
 YQ_SHA256="8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f"
 
