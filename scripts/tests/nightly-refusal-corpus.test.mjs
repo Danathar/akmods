@@ -135,4 +135,5 @@ test('a corpus copy behind its original fails when the commit list cannot be rea
     const run = compare({ behind: [CORPUS], copyAge: 3, noHistory: true });
     assert.equal(run.status, 1, run.stdout + run.stderr);
     assert.equal(errors(run).length, 1, run.stdout);
+    assert.match(run.stdout, /^::warning::could not list the recent versions of /m);
 });
