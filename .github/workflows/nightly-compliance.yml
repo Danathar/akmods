@@ -101,8 +101,8 @@ jobs:
 
       - name: Install pinned shellcheck
         env:
-          SHELLCHECK_VERSION: v0.11.0
-          SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+          SHELLCHECK_VERSION: v0.12.0
+          SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
         run: |
           curl -fsSL -o "$RUNNER_TEMP/shellcheck.tar.xz" \
             "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
@@ -185,19 +185,38 @@ jobs:
       # the copy's hash, which catches a local edit but not a copy that has
       # fallen behind its original, so this compares it with that repository's
       # main.
+      # The corpus may also match any version committed there in the last 7
+      # days, because a change there reaches this copy as a sync pull request
+      # some time later (Danathar/atomic-image-builder#966).
       - name: Compare the shared refusal corpus with atomic-image-builder
         env:
           GH_TOKEN: ${{ github.token }}
           CORPUS: tests/fixtures/gate-refusal-corpus.json
         run: |
           set -euo pipefail
+          recent() { # args: file, repository, hash; true when that repository committed that version in the last 7 days
+            local since shas sha version
+            since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+            shas=$(gh api "repos/$2/commits?path=$1&since=$since&per_page=100" --jq '.[].sha') || {
+              echo "::warning::could not list the recent versions of $1 in $2, so the copy was compared with main only."
+              return 1
+            }
+            for sha in $shas; do
+              version=$(gh api "repos/$2/contents/$1?ref=$sha" -H 'Accept: application/vnd.github.raw' | sha256sum | cut -d' ' -f1)
+              [ "$version" != "$3" ] || return 0
+            done
+            return 1
+          }
           want=$(gh api "repos/Danathar/atomic-image-builder/contents/$CORPUS" -H 'Accept: application/vnd.github.raw' | sha256sum | cut -d' ' -f1)
           got=$(sha256sum "$CORPUS" | cut -d' ' -f1)
-          if [ "$got" != "$want" ]; then
+          if [ "$got" = "$want" ]; then
+            echo "$CORPUS matches Danathar/atomic-image-builder main ($got)."
+          elif recent "$CORPUS" Danathar/atomic-image-builder "$got"; then
+            echo "$CORPUS matches a version Danathar/atomic-image-builder committed in the last 7 days ($got); main has $want."
+          else
             echo "::error::$CORPUS is $got; Danathar/atomic-image-builder main has $want. Copy the file from there and update CORPUS_SHA256 in scripts/tests/gate-refusal-corpus.test.mjs."
             exit 1
           fi
-          echo "$CORPUS matches Danathar/atomic-image-builder main ($got)."
 
   e2e:
     name: E2E (fedora container)

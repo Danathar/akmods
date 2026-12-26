@@ -65,8 +65,8 @@ unset AKMODS_IMAGE_NAME AKMODS_KERNEL AKMODS_VERSION AKMODS_TARGET AKMODS_REGIST
 WORK="${SCRATCH}/repo"
 mkdir -p "${WORK}/.github"
 cp "${REPO_ROOT}/Justfile" "${REPO_ROOT}/images.yaml" "${WORK}/"
-cp -r "${REPO_ROOT}/workflow-templates" "${WORK}/"
-cp -r "${REPO_ROOT}/.github/workflows" "${WORK}/.github/"
+cp -R "${REPO_ROOT}/workflow-templates" "${WORK}/"
+cp -R "${REPO_ROOT}/.github/workflows" "${WORK}/.github/"
 
 yqf() { yq --yaml-fix-merge-anchor-to-spec "$@" 2>/dev/null; }
 just_in_work() { (cd "${WORK}" && just --evaluate "$1"); }

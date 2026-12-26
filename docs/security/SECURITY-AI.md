@@ -172,6 +172,15 @@ Writes and host safety:
   and its relatives; entering a distrobox or toolbox; package changes; container
   commands other than read-only queries; `cosign` other than verification; and
   `skopeo` other than `inspect` and `list-tags`.
+- **Text fed to a shell:** a shell with no script and no `-c` runs what it reads
+  on stdin, so the text the command line itself puts there is checked as if it
+  were typed: what `echo` or `printf` prints into it
+  (`printf 'git log --output=x\n' | sh`), printf's format string included, a
+  here-string (`bash <<< '...'`) and a here-document (`bash <<'EOF'`, or
+  `cat <<'EOF' | bash`). The printing command may stand in a group or behind a
+  wrapper, and the shell behind another program (`setarch x86_64 sh`). Harmless
+  text passes, and so does text for a shell that has a script of its own. More
+  than 65536 printed characters are refused unread.
 - **Pre-approved tools:** options that make `node --test`, `actionlint`, `yq`,
   `bats` or `bash -n` run other code or write files; a `bats` test file or
   `--setup-suite-file` that may lie outside the checkout (bats runs the top
@@ -384,6 +393,10 @@ Do not rely on the guard for these. Putting one behind a program such as
   pre-approve either: `git blame --contents .env README.md`,
   `git branch -D topic`, `skopeo inspect --registries-conf ./.env` and a
   read-only `gh` command with `--jq env`.
+- Text that reaches a shell another way than section 7 lists: from a file or
+  another program's output, through `source /dev/stdin` or `bash <(echo ...)`,
+  or piped into a group where the shell is not the first command
+  (`echo '...' | { true; bash; }`).
 - Deliberate disguise, such as a command name held in a variable or a script
   written to disk and then run, and a host script named behind a program the
   hook does not know.
