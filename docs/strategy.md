@@ -63,5 +63,5 @@ means `build_files/`, `Containerfile.in`, `Justfile` and `images.yaml`. "Last 30
 What the reading says: the fork is healthy. The delta from upstream is small, upstream fixes were ported within a day or
 two, and no merged change has been reverted. A bad merge here can break two images, not one, which is why the purpose
 and principle 2 above name both consumers. About a third of the fork-only commits maintain the command filter, and the
-nightly run goes red each time the shared refusal list moves ahead of this copy; that is the cost of keeping a copy in
-step, not a defect, and a later reading shows whether it keeps growing.
+nightly run went red each time the shared refusal list moved ahead of this copy. Since 2026-12-25 it goes red only when
+this copy matches no version of that list from the last 7 days (Danathar/atomic-image-builder#966).
