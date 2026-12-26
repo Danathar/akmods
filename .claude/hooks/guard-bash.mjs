@@ -274,7 +274,9 @@
 // Parsing notes: redirections (`>log`, `2>&1`, `&>f`, `<file`) end the word
 // and are not arguments, but `>` targets are remembered for K1. A shell with
 // no script operand that reads a host-modifying script on stdin counts as
-// running it. Quoted heredoc bodies are data. Wrappers (env, timeout, xargs,
+// running it. Text the line itself feeds such a shell (what `echo` or `printf`
+// pipes into it, a here-string, a here-document) is checked as if typed (#491);
+// any other quoted heredoc body is data. Wrappers (env, timeout, xargs,
 // time, flock, watch, taskset, chrt, unshare, nsenter, setpriv, chroot,
 // busybox, exec -a, ...) are looked through to the command they run, not to
 // a later argument; so are `find -exec|-execdir|-ok|-okdir CMD ... ;`, the
@@ -312,6 +314,7 @@ import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
 // repositories that carry this guard; see shell-reader.mjs.
 import {
+    ANSI_C_ESCAPES,
     ARGUMENT_ONLY_PROGRAMS, braceForms, BUDGET_MS, changesDirectory, CHDIR, closeParen, COMMAND_STRING_SEPARATORS, commandNameReader,
     commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, firstWord, fishScripts,
     GIT_EXEC_OPTION, GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, globMatches, isAssignment,
@@ -1584,7 +1587,7 @@ function gitChdirLeaves(args, moved) {
 }
 
 /** `distrobox enter`, `toolbox run|enter`: the real container, always refused; `distrobox-host-exec cmd`: cmd is analysed as running for real. */
-function checkContainerEnter(cmd, args, state) {
+function checkContainerEnter(cmd, args, state, words) {
     const sub = args.find((a) => !a.startsWith('-'));
     if (cmd === 'distrobox-enter' || (cmd === 'distrobox' && sub === 'enter') || (cmd === 'toolbox' && (sub === 'run' || sub === 'enter'))) {
         return block(`Blocked: \`${cmd}${sub ? ` ${sub}` : ''}\` enters the developer's real long-lived container (real rpm database, working sudo).`);
@@ -1595,7 +1598,7 @@ function checkContainerEnter(cmd, args, state) {
     if (!inner.length) {
         return block('Blocked: `distrobox-host-exec` with no command starts a shell on the host, which runs whatever reaches its stdin; name the command to run.');
     }
-    return checkSegment(inner, state);
+    return checkSegment(carryInput(words, inner), state);
 }
 
 const DNF_READ = ['list', 'info', 'search', 'repoquery', 'provides', 'whatprovides', 'check-update', 'check-upgrade', 'repolist', 'repoinfo', 'help'];
@@ -2663,8 +2666,10 @@ const { builtCommandName, namesCheckedCommand } = commandNameReader(CHECKED_NAME
  * value that reads as a checked command (`man sudo`) is refused too. A
  * host-modifying script named behind such a program is not read: the hook
  * cannot tell `less fetch-kernel.sh` from a program that runs it.
+ * `input` is the segment whose stdin the command behind the program reads, left
+ * out for a program that reads it itself (`shellcheck -s bash - <<'EOF'`).
  */
-function checkUnlistedProgram(w, inlineEnv, state) {
+function checkUnlistedProgram(w, inlineEnv, state, input = {}) {
     const cmd = w[0];
     if (ARGUMENT_ONLY_PROGRAMS.has(cmd)) return null;
     const env = Object.entries(inlineEnv).map(([name, value]) => `${name}=${value}`);
@@ -2684,7 +2689,7 @@ function checkUnlistedProgram(w, inlineEnv, state) {
             // A glob in a path is read as each checked program it may match:
             // `ls /usr/bin/g*` passes as `gh` and `git` alone do.
             for (const name of builtCommandName(w[n])?.globs ?? [w[n]]) {
-                refusal = checkSegment([...env, ...w.slice(start, n), name, ...w.slice(n + 1)], state());
+                refusal = checkSegment(carryInput(input, [...env, ...w.slice(start, n), name, ...w.slice(n + 1)]), state());
                 if (refusal) break;
             }
         }
@@ -2692,7 +2697,7 @@ function checkUnlistedProgram(w, inlineEnv, state) {
         // are read too: `prlimit --nofile=64 env -C /tmp git diff` starts git in
         // /tmp, which reading only from `git` on never sees.
         if (!refusal && !namesCheckedCommand(w[n]) && WRAPPERS.has(basename(w[n]))) {
-            refusal = checkSegment([...env, ...w.slice(n)], state());
+            refusal = checkSegment(carryInput(input, [...env, ...w.slice(n)]), state());
         }
         if (!refusal) {
             for (const text of commandStrings(w[n])) {
@@ -2836,13 +2841,203 @@ function movedKind(state, moved) {
     return state.cwdInHooks ? 'hooks' : moved || Boolean(state.cwdMoved);
 }
 
+// ---------------------------------------------------------------------------
+// Text fed to a shell on stdin (#491)
+// ---------------------------------------------------------------------------
+
+// The most text `echo` and `printf` may print into one shell. A printf format
+// repeats for the remaining arguments, so a short command can print more than
+// Node can hold, and a hook that dies lets the command run.
+const MAX_PRINTED = 65536;
+
+// Programs whose arguments can name a shell (`rg bash`, `bat -l bash`) while
+// their stdin is only searched or shown, so it is not read as that shell's.
+const STDIN_IS_DATA = new Set(['rg', 'bat']);
+
+// A script operand that is stdin under another name.
+const STDIN_FILES = new Set(['/dev/stdin', '/dev/fd/0', '/proc/self/fd/0']);
+
+/** Give the segment `to` the stdin of `from`: a program in front of a shell (`setarch x86_64 sh`) hands it on. */
+function carryInput(from, to) {
+    const { pipedFrom, subshellLine, stdinFrom, hereString, heredocBody } = from;
+    return Object.assign(to, { pipedFrom, subshellLine, stdinFrom, hereString, heredocBody });
+}
+
+/**
+ * True when a shell with these arguments reads its program from stdin: it has
+ * no script operand, has -s (the operands are then $1...), or the operand is
+ * stdin itself. The name in `bash -o pipefail` is an option's value, not a script.
+ */
+function readsProgramFromStdin(args) {
+    if (args.every((a) => a.startsWith('-'))) return true;
+    let i = 0;
+    for (; i < args.length; i++) {
+        const a = args[i];
+        if (a === '--' || a === '-') {
+            i++;
+            break;
+        }
+        if (!/^[-+]/.test(a)) break;
+        if (/^-[a-zA-Z]*s/.test(a)) return true;
+        if (a === '--rcfile' || a === '--init-file' || (/[oO]$/.test(a) && !a.startsWith('--'))) i++;
+    }
+    return i >= args.length || STDIN_FILES.has(args[i]);
+}
+
+/**
+ * The index in `w`, whose first word is the wrapper `cmd`, of the command it runs, or -1.
+ * wrapperTarget() reads a -v anywhere in `command ...` as the lookup form, so
+ * `command -p printf -v HOME 1` looks like a lookup. Only command's own leading
+ * options decide; its target is the first word after them.
+ */
+function wrappedIndex(cmd, w) {
+    const idx = wrapperTarget(w);
+    if (cmd !== 'command' || idx !== -1) return idx;
+    let k = 1;
+    while (k < w.length && /^-[a-zA-Z]+$/.test(w[k]) && !/[vV]/.test(w[k])) k++;
+    if (w[k] === '--') k++;
+    else if (/^-[a-zA-Z]+$/.test(w[k] ?? '')) return -1; // `command -v NAME` is a lookup
+    return k < w.length ? k : -1;
+}
+
+/**
+ * A segment without the assignments, reserved words and wrappers in front of
+ * its command: `{ FOO=1 command echo x` is read as `echo x`.
+ */
+function barePrinter(words) {
+    let w = words.slice();
+    for (;;) {
+        spend();
+        while (w.length && (isAssignment(w[0]) || KEYWORDS.has(w[0]) || w[0] === 'coproc')) w.shift();
+        const cmd = basename(w[0] ?? '');
+        if (!WRAPPERS.has(cmd)) return w;
+        w = expandWrapperOptions(cmd, w);
+        const idx = wrappedIndex(cmd, w);
+        if (idx === -1) return [];
+        w = w.slice(idx);
+    }
+}
+
+// A `)`, any redirections of the subshell, then a pipe (not `||`). The target is
+// taken whole (lookahead and \1): if it could give digits back to the next \d*,
+// `)>11>11...` with no pipe would backtrack exponentially, past any spend().
+const PIPED_PAREN = /\)(?:\s*\d*(?:>&|&>|>>?|<)\s*(?=([^\s|;&()<>]+))\1)*\s*\|(?!\|)/;
+
+/** Note on each segment what pipeFeeders() needs to know about its line. */
+function markPipedGroups(command, segments) {
+    const subshellPiped = PIPED_PAREN.test(command.replace(/\\\n/g, ''));
+    segments.forEach((words, at) => {
+        if (words.every((w) => GROUP_CLOSERS.has(w))) Object.assign(words, { line: segments, at });
+        if (subshellPiped) words.subshellLine = segments;
+    });
+}
+
+/**
+ * The segments whose output the shell segment `words` may read through a pipe.
+ * When one of them closes a group (`{ ...; }`, `if ...; fi`, `done`), every
+ * earlier segment in the line is one too: where the group began is not tracked,
+ * as in spreadGroupRedirects(). The reader records no pipe after a `)`, so in a
+ * line that pipes a subshell every segment is one.
+ */
+function pipeFeeders({ pipedFrom, subshellLine }) {
+    const feeders = new Set(subshellLine);
+    let groupEnd = 0;
+    let line;
+    for (let p = pipedFrom; p; p = p.pipedFrom) {
+        spend();
+        feeders.add(p);
+        if (p.line && p.at > groupEnd) ({ line, at: groupEnd } = p);
+    }
+    for (let k = 0; k < groupEnd; k++) feeders.add(line[k]);
+    return [...feeders];
+}
+
+function tooMuchPrinted() {
+    return new OverBudget(
+        `Blocked: this command prints more than ${MAX_PRINTED} characters into a shell, too much to check. ` +
+            'Put the commands in a script file, or run them as commands of their own.'
+    );
+}
+
+/** Text with the one-letter backslash escapes that printf and `echo -e` decode replaced. */
+const decodeEscapes = (text) => text.replace(/\\([\s\S])/g, (all, c) => ANSI_C_ESCAPES[c] ?? all);
+
+/**
+ * What `printf FORMAT ARGS...` prints, closely enough to read the commands in
+ * it: each conversion prints its argument as written, and the format repeats
+ * while arguments remain, as the shell does it.
+ */
+function printfOutput(format, args) {
+    const template = decodeEscapes(format);
+    let used = 0;
+    let printed = '';
+    let before;
+    do {
+        spend();
+        before = used;
+        printed += template.replace(/%(?:%|([-+ #0-9.*]*)([a-zA-Z]))/g, (all, flags, type) => {
+            if (all === '%%') return '%';
+            used += flags.split('*').length - 1; // each `*` takes an argument as a width
+            const value = args[used++] ?? '';
+            return type === 'b' ? decodeEscapes(value) : value;
+        });
+        if (printed.length > MAX_PRINTED) throw tooMuchPrinted();
+    } while (used > before && used < args.length);
+    return printed;
+}
+
+/**
+ * What an `echo` or `printf` segment prints, as `{ text, operands }`, or null
+ * for any other command. `echo` keeps every word after its own leading
+ * -n/-e/-E, since a later one is an option of the printed command. `operands`
+ * is printf's arguments without the format, read on their own as well, so a
+ * format that would hide them (`'# %s'`) refuses no less.
+ */
+function printedBy(segment) {
+    const [name = '', ...rest] = barePrinter(segment);
+    if (basename(name) === 'echo') {
+        let escapes = false;
+        while (/^-[neE]+$/.test(rest[0] ?? '')) escapes = rest.shift().includes('e') || escapes;
+        const text = rest.join(' ');
+        return { text: escapes ? decodeEscapes(text) : text };
+    }
+    if (basename(name) !== 'printf') return null;
+    if (rest[0] === '--') rest.shift();
+    // `printf -v NAME FORMAT` prints nothing, but it is read as though it did: that can only refuse more.
+    if (rest[0] === '-v') rest.splice(0, 2);
+    const [format = '', ...args] = rest;
+    return { text: printfOutput(format, args), operands: args.filter((a) => !a.startsWith('-')).join(' ') };
+}
+
+/**
+ * The texts the command line feeds a shell that reads its program from stdin:
+ * its own here-document and here-string, those of the commands piped into it
+ * (`cat <<'EOF' | bash`), and what `echo` and `printf` print into it. The shell
+ * reads them one after another, so with several the whole is one more text
+ * (`{ echo 'cd /tmp'; echo 'git diff -- x .env'; } | sh`).
+ */
+function fedTexts(words, feeders) {
+    const program = [];
+    const alone = [];
+    let printedLength = 0;
+    for (const segment of new Set([words, ...feeders])) {
+        const printed = printedBy(segment);
+        printedLength += printed?.text.length ?? 0;
+        if (printedLength > MAX_PRINTED) throw tooMuchPrinted();
+        program.push(...[segment.heredocBody, segment.hereString, printed?.text].filter((t) => t !== undefined));
+        if (printed?.operands) alone.push(printed.operands);
+    }
+    if (program.length > 1) alone.push(program.join('\n'));
+    return [...program, ...alone];
+}
+
 function checkSegment(words, state) {
     spend();
     for (const out of words.outs ?? []) {
         const r = checkWriteTarget(out, state.cwdInCerts, movedKind(state, false));
         if (r) return r;
     }
-    const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
+    const { stdinFrom, hereString } = words;
     let w = words.slice();
     const inlineEnv = {};
     // Set once the segment runs through xargs: xargs appends words it reads at
@@ -2978,8 +3173,8 @@ function checkSegment(words, state) {
                 const head = tokenize(script).flat();
                 // An option at the start of the string is an env option
                 // (`env --split-string '-i git log'`), so check it with env in front.
-                if (head.length && head[0].startsWith('-')) return checkSegment(['env', ...head, ...w.slice(rest)], st);
-                return checkSegment([...head, ...w.slice(rest)], st);
+                if (head.length && head[0].startsWith('-')) head.unshift('env');
+                return checkSegment(carryInput(words, [...head, ...w.slice(rest)]), st);
             }
         }
         // T6: bash's `exec -c` clears the environment just as `env -i` does.
@@ -3000,17 +3195,7 @@ function checkSegment(words, state) {
         }
         // Look through the wrapper to the command it runs: skip its own options
         // (and their values), NAME=value words, and operands such as timeout's duration.
-        // wrapperTarget() reads a -v anywhere in `command ...` as the lookup form, so
-        // `command -p printf -v HOME 1` looks like a lookup. Only command's own leading
-        // options decide; its target is the first word after them.
-        let idx = wrapperTarget(w);
-        if (cmd === 'command' && idx === -1) {
-            let k = 1;
-            while (k < w.length && /^-[a-zA-Z]+$/.test(w[k]) && !/[vV]/.test(w[k])) k++;
-            if (w[k] === '--') k++;
-            else if (/^-[a-zA-Z]+$/.test(w[k] ?? '')) k = w.length; // `command -v NAME` is a lookup
-            if (k < w.length) idx = k;
-        }
+        const idx = wrappedIndex(cmd, w);
         for (const x of w.slice(1, idx === -1 ? w.length : idx)) {
             if (isAssignment(x)) {
                 const eq = x.indexOf('=');
@@ -3309,29 +3494,13 @@ function checkSegment(words, state) {
         if (!syntaxOnly && target !== undefined) return blockHostScript(`\`${cmd} ${target}\``);
         // No script operand: the shell reads its program from stdin
         // (`cat fetch-kernel.sh | bash`, `bash -s < fetch-kernel.sh`).
-        if (!syntaxOnly && !args.some((a) => !a.startsWith('-'))) {
+        if (!syntaxOnly && readsProgramFromStdin(args)) {
             // `bash <<< "$(cat fetch-kernel.sh)"`: the here-string expands to the host-modifying script.
             const hereReads = hereString !== undefined && extractSubstitutions(hereString).some(readsHostScript);
-            let pipeReads = false;
-            const feeders = [];
-            for (let p = pipedFrom; p; p = p.pipedFrom) {
-                feeders.push(p);
-                if (segmentReadsHostScript(p)) pipeReads = true;
-            }
-            const reads = hereReads || (stdinFrom !== undefined && isHostScript(stdinFrom)) || pipeReads;
+            const feeders = pipeFeeders(words);
+            const reads = hereReads || (stdinFrom !== undefined && isHostScript(stdinFrom)) || feeders.some(segmentReadsHostScript);
             if (reads) return blockHostScript(`\`${cmd}\` reading a host-modifying script on stdin`);
-            // A heredoc or here-string fed to a shell is a script it runs.
-            // The same holds for text piped in (`cat <<'EOF' | bash`).
-            // A literal `echo`/`printf` payload piped in is a script too.
-            const literal = (f) => {
-                const name = basename(f[0] ?? '');
-                if (name !== 'echo' && name !== 'printf') return undefined;
-                const rest = f.slice(1).filter((a) => !a.startsWith('-'));
-                if (name === 'printf') rest.shift(); // the format string
-                return rest.join(' ');
-            };
-            for (const text of [heredocBody, hereString, ...feeders.flatMap((f) => [f.heredocBody, f.hereString, literal(f)])]) {
-                if (text === undefined) continue;
+            for (const text of fedTexts(words, feeders)) {
                 const r = checkCommand(text, nested());
                 if (r) return r;
             }
@@ -3369,7 +3538,7 @@ function checkSegment(words, state) {
         const outside = () => nested(cmd === 'systemd-run' ? { cwdLeft: true } : { cwdMoved: true, cwdLeft: true });
         const at = args.findIndex((a) => isHostScript(a) || LOOKTHROUGH.has(basename(a)));
         if (at !== -1) {
-            const r = checkSegment(args.slice(at), outside());
+            const r = checkSegment(carryInput(words, args.slice(at)), outside());
             if (r) return r;
         }
         const target = args.find(isHostScript);
@@ -3377,9 +3546,9 @@ function checkSegment(words, state) {
         // That first word may be an option value (`bwrap --hostname find sudo
         // ...`), and the command may sit behind `env -S` or a wildcard name:
         // read every later word too, as behind an unlisted program.
-        return checkUnlistedProgram(w, inlineEnv, outside);
+        return checkUnlistedProgram(w, inlineEnv, outside, words);
     }
-    if (CONTAINER_ENTER.has(cmd)) return checkContainerEnter(cmd, args, state);
+    if (CONTAINER_ENTER.has(cmd)) return checkContainerEnter(cmd, args, state, words);
     if (CONTAINER_ENGINES.has(cmd)) return checkContainerEngine(cmd, args);
     if (cmd === 'cosign') return checkCosign(args);
     if (cmd === 'skopeo') return checkSkopeo(args);
@@ -3417,7 +3586,7 @@ function checkSegment(words, state) {
             checkUnlistedProgram(w, inlineEnv, nested)
         );
     }
-    return checkUnlistedProgram(w, inlineEnv, nested);
+    return checkUnlistedProgram(w, inlineEnv, nested, STDIN_IS_DATA.has(cmd) ? undefined : words);
 }
 
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
@@ -3483,6 +3652,7 @@ export function checkCommand(command, state = {}) {
         if (r) return r;
     }
     spreadGroupRedirects(segments);
+    markPipedGroups(command, segments);
     if (!state.rechecking) {
         for (const words of segments) {
             const r = checkFunctionCallRedirect(words, state);
