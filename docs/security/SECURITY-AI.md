@@ -298,6 +298,16 @@ Git commands that could run a program, or read or write a file:
   to a harmless value (`export GIT_EDITOR=vim; export GIT_EDITOR=true`). Commit identity,
   a few harmless switches, and a pager or editor set to a no-op such as `cat`
   pass. `${NAME=value}` and `${NAME:=value}` count as assigning `NAME`.
+  An export counts for every command on the line, wherever either is written,
+  because a command can run later than it is written: in a `$(...)`, in a shell
+  function (`f() { git diff; }; export GIT_EXTERNAL_DIFF=x; f`), in a `trap`
+  action or on the next pass of a loop. So `git diff; export GIT_EXTERNAL_DIFF=x`
+  is refused too, although git ran first. A variable in front of a function
+  call, a shell, `eval` or `find` counts for the commands those run
+  (`GIT_EXTERNAL_DIFF=x f`, `GIT_EXTERNAL_DIFF=x bash -c 'git diff'`), and what
+  `eval` text exports counts after it. The same holds for the variables that
+  `node`, `just`, `bats` and `npx bats` are refused with. A function defined by
+  an earlier Bash call is not seen.
 - **Variables that load or run code:** assigning an `LD_*` variable,
   `BASH_ENV`, `SHELLOPTS` or `PS4`, in any of the ways listed under
   "Redirecting where git looks" below, whatever command follows, and a

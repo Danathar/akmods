@@ -65,6 +65,10 @@
 //       as exported without allexport when the variable already is: one this
 //       hook inherited, one exported earlier in the command, or a pager or
 //       editor variable (sessions usually export those, so always).
+//       An export counts for every command on the line, also one in a
+//       substitution, a function body, a trap action or a loop, and one written
+//       before the export. A variable in front of a shell, eval, find or a
+//       function call counts for the commands those run.
 //   T4  git, node, a shell, or a program S1 reads (jq, yq, shellcheck,
 //       actionlint, bats, checkbashisms, shfmt) run through xargs (run-time
 //       arguments: `echo ~/.pypirc | xargs shellcheck`, `xargs -a list shellcheck`).
@@ -2778,6 +2782,45 @@ function recordAssigned(name, value, state) {
     env[name] = Object.hasOwn(env, name) && env[name] !== value ? null : value;
 }
 
+/** The watched variables of `env` added to what `state` exports, as state for a command that starts with them. */
+function withExports(state, env) {
+    const watched = Object.entries(env).filter(([name]) => exportIsWatched(name));
+    return watched.length ? { exportedEnv: { ...state.exportedEnv, ...Object.fromEntries(watched) } } : {};
+}
+
+/**
+ * T3: a refusal for a command that runs with a variable exported elsewhere on the line, or null. A command may run
+ * later than it is written (a function body, a trap action, the next pass of a loop) or be read before the export
+ * in front of it (a substitution), so once the line exports a watched variable every command on it is checked again
+ * with that variable set. As with allexport, order is not modelled, which refuses more, never less. A variable in
+ * front of a function call (`GIT_EXTERNAL_DIFF=x f`) reaches the body the same way, and that body may stand in a
+ * text around this one (`f() { git diff; }; eval 'GIT_EXTERNAL_DIFF=x f'`).
+ */
+function laterExportRefusal(command, segments, state) {
+    const calls = segments.filter((words) => state.functions.has(commandWord(words)));
+    const inFront = {};
+    for (const words of calls) {
+        for (const w of words.slice(0, words.indexOf(commandWord(words))).filter(isAssignment)) {
+            recordAssigned(w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1), { exportedEnv: inFront });
+        }
+    }
+    const later = () => {
+        const child = Object.assign(Object.create(state), { rechecking: true }, withExports(state, inFront));
+        child.exportedEnv = { ...child.exportedEnv };
+        return child;
+    };
+    if (!Object.keys(later().exportedEnv).length) return null;
+    for (const sub of extractSubstitutions(command)) {
+        const r = checkCommand(sub, later());
+        if (r) return r;
+    }
+    for (const words of calls.length ? state.knownSegments : segments) {
+        const r = checkSegment(words, later());
+        if (r) return r;
+    }
+    return null;
+}
+
 /** T3: records an exported GH_REPO. As in recordAssigned(), two values that differ are unknown (null). */
 function recordGhRepo(value, state) {
     const known = state.exportedGhRepo;
@@ -3070,6 +3113,8 @@ function checkSegment(words, state) {
         ...(inlineEnv.GH_REPO === undefined && inlineEnv['GH_REPO+'] === undefined
             ? {}
             : { exportedGhRepo: ghRepo(), ghRepoSure: true }),
+        // T3: `GIT_EXTERNAL_DIFF=x bash -c 'git diff'`: the text starts with the variables in front of it.
+        ...withExports(state, inlineEnv),
     });
     for (;;) {
         while (w.length && (isAssignment(w[0]) || KEYWORDS.has(w[0]) || w[0] === 'function' || w[0] === 'coproc')) {
@@ -3251,14 +3296,16 @@ function checkSegment(words, state) {
     // A directory change (env -C) carries into it.
     const nested = (extra = {}) =>
         Object.assign(Object.create(state), passed(), moved ? { cwdMoved: true, cwdLeft: left } : {}, extra);
-    // `eval` and `trap` run their text in this shell, so a change to GH_REPO there outlives it.
+    // `eval` and `trap` run their text in this shell, so an export or a change to GH_REPO there outlives it.
     const inThisShell = (text, extra) => {
         const child = nested(extra);
+        child.exportedEnv = { ...child.exportedEnv };
         const before = child.exportedGhRepo;
         const r = checkCommand(text, child);
         if (child.exportedGhRepo !== before) {
             state.exportedGhRepo = state.exportedGhRepo === undefined ? child.exportedGhRepo : null;
         }
+        for (const [name, value] of Object.entries(child.exportedEnv)) recordAssigned(name, value, state);
         return r;
     };
 
@@ -3663,7 +3710,7 @@ export function checkCommand(command, state = {}) {
         const r = checkSegment(words, state);
         if (r) return r;
     }
-    return null;
+    return state.rechecking ? null : laterExportRefusal(command, segments, state);
 }
 
 /** Add the stdin file and output targets of `from` to the segment `words`. */
