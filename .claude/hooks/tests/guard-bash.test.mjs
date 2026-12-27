@@ -1459,6 +1459,8 @@ const blocked = [
     // string: what it would run is checked as though it stood alone ---
     ['setarch x86_64 sudo dnf install -y x', '`setarch` runs a command'],
     ['setarch x86_64 git push --force origin main', '`setarch` runs a command'],
+    // a wrapper behind it is read with its options: env starts git in /tmp
+    ['setarch x86_64 env -C /tmp git log -1', 'may leave this checkout'],
     ['prlimit --nofile=1024 git push --force origin main', '`prlimit` runs a command'],
     ['strace -o log rpm-ostree install x', '`strace` runs a command'],
     ['linux64 rpm -i x.rpm', '`linux64` runs a command'],
@@ -1730,6 +1732,13 @@ const fedAllowed = [
     `echo '${FORCED}' | bash -o pipefail check.sh`,
     `echo '${FORCED}' | bash --rcfile rc check.sh`,
     `bash -c cat <<'EOF'\n${FORCED}\nEOF`,
+    // an option that takes no value does not hide the script name, nor does a name with a dash or an s in it
+    `echo '${FORCED}' | bash -e check-all.sh`,
+    `echo '${FORCED}' | bash --posix check.sh`,
+    // a format with no conversion prints once, whatever arguments follow
+    "printf 'git status\\n' extra | sh",
+    // the file the shell reads is not a host-modifying script
+    'bash -s < notes.txt',
 ];
 const fedBlocked = [
     [`echo '${NO_INDEX}' | bash`, '--no-index'],
@@ -1753,6 +1762,11 @@ const fedBlocked = [
     ["printf '%*s %s\\n' 3 git 'push --force origin main' | sh", 'force push'],
     [`printf '%b' 'git status\\n${FORCED}' | sh`, 'force push'],
     [`printf '%%\\n${FORCED}\\n' | sh`, 'force push'],
+    // refused only when the conversion or option in front is read: --force alone, or the bare format, passes
+    ["printf 'git push %*s origin main\\n' 9 --force | sh", 'force push'],
+    ["printf 'git push origin main %-9s\\n' --force | sh", 'force push'],
+    ["printf -- 'git push origin main %s\\n' --force | sh", 'force push'],
+    [`echo -ne 'git status\\n${FORCED}\\n' | sh`, 'force push'],
     [`printf '# %s\\n' '${FORCED}' | sh`, 'force push'],
     [`printf -v line '${FORCED}' | sh`, 'force push'],
     // each text passes alone; the shell runs the cd before the git
@@ -1808,6 +1822,7 @@ const fedBlocked = [
         'echo P | bash -euo pipefail',
         'echo P | bash +O extglob',
         'echo P | bash --rcfile rc',
+        'echo P | bash --init-file rc',
         'echo P | bash /dev/stdin',
         'echo P | bash -- /dev/fd/0',
         'echo P | bash /proc/self/fd/0',
@@ -2895,6 +2910,11 @@ const RUNS_WITH_LATER_EXPORT = [
     'export GIT_EXTERNAL_DIFF=./m; echo "$(git diff HEAD)"',
     'export GIT_EXTERNAL_DIFF=./m; cat <(git diff HEAD)',
     'export NODE_OPTIONS=--require=./m.js; x=$(node --test scripts/tests/)',
+    // the first substitution is harmless, the second is not
+    'export GIT_EXTERNAL_DIFF=./m; echo "$(date) $(git diff HEAD)"',
+    // printf behind `command` and its own options
+    'command -p -- printf -v GIT_PAGER ./m; git log -1',
+    'command -pp printf -v GIT_PAGER ./m; git log -1',
     // a function body, with the variable exported before the call or in front of it
     'f() { git diff HEAD; }; export GIT_EXTERNAL_DIFF=./m; f',
     'f() { git diff HEAD; }; GIT_EXTERNAL_DIFF=./m f',
@@ -2943,6 +2963,8 @@ const LATER_EXPORT_HARMLESS = [
     'f() { echo hi; }; GIT_EXTERNAL_DIFF=./m f',
     // in front of another command, not of the call
     'f() { git log -1; }; GIT_EXTERNAL_DIFF=./m true; f',
+    // an argument of the call, not a variable in front of it
+    'f() { git diff HEAD; }; f GIT_EXTERNAL_DIFF=./m',
     // a function that calls itself
     'f() { f; }; export GIT_PAGER=cat; f',
 ];
