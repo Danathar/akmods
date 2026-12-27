@@ -149,6 +149,9 @@ CI (`.github/workflows/ci.yml`: `Lint (shellcheck)`, `Lint (actionlint)`, `Unit 
   `fix:`, `feat(agents):` …).
 - Open with `gh pr create -R Danathar/akmods --base main --head <branch>`; list what each file is for and one
   `Closes #N` line per issue.
+- A pull request from an agent session needs a linked issue (`Closes #N`) before it merges, including one
+  opened under the owner's account: file the issue first. The weekly agent audit accepts a `No issue: <reason>`
+  line only on pull requests the Hive App opened.
 - Watch checks: `gh pr checks <PR> -R Danathar/akmods --watch`; fix until green.
 - **Never merge** your own PR, and do not change repo settings or rulesets.
 
