@@ -2887,3 +2887,68 @@ test('variables that load or run code are refused, and so is a default assignmen
         assert.equal(r.status, 0, `${command} was refused: ${r.stderr}`);
     }
 });
+
+// T3: a command is written in one place and may run in another, or before the
+// export in front of it is read. In real bash each of these starts the named program.
+const RUNS_WITH_LATER_EXPORT = [
+    // a substitution after the export
+    'export GIT_EXTERNAL_DIFF=./m; echo "$(git diff HEAD)"',
+    'export GIT_EXTERNAL_DIFF=./m; cat <(git diff HEAD)',
+    'export NODE_OPTIONS=--require=./m.js; x=$(node --test scripts/tests/)',
+    // a function body, with the variable exported before the call or in front of it
+    'f() { git diff HEAD; }; export GIT_EXTERNAL_DIFF=./m; f',
+    'f() { git diff HEAD; }; GIT_EXTERNAL_DIFF=./m f',
+    'function f { git diff HEAD; }; GIT_EXTERNAL_DIFF=./m f',
+    'g() { git diff HEAD; }; f() { g; }; GIT_EXTERNAL_DIFF=./m f',
+    'f() { echo "$(git diff HEAD)"; }; GIT_EXTERNAL_DIFF=./m f',
+    "f() { git diff HEAD; }; eval 'GIT_EXTERNAL_DIFF=./m f'",
+    "trap 'GIT_EXTERNAL_DIFF=./m f' EXIT; f() { git diff HEAD; }",
+    'f() { npx bats tests/unit; }; NODE_OPTIONS=--require=./m.js f',
+    'f() { git log -1; }; GIT_PAGER=cat f; GIT_PAGER=./m f',
+    // the text of a shell, eval or find started with the variable
+    "env GIT_EXTERNAL_DIFF=./m bash -c 'git diff HEAD'",
+    "GIT_EXTERNAL_DIFF=./m flock l -c 'git diff HEAD'",
+    "echo 'git diff HEAD' | GIT_EXTERNAL_DIFF=./m bash",
+    'GIT_EXTERNAL_DIFF=./m eval git diff HEAD',
+    'GIT_EXTERNAL_DIFF=./m find . -maxdepth 0 -exec git diff HEAD \\;',
+    "BATS_FORMATTER=./m bash -c 'bats tests/unit'",
+    // what eval exports outlives it
+    "eval 'export GIT_EXTERNAL_DIFF=./m'; git diff HEAD",
+    "GIT_PAGER=cat eval 'export GIT_EXTERNAL_DIFF=./m'; git diff HEAD",
+    'export GIT_PAGER=./m; GIT_PAGER=cat eval true; git log -1',
+    // a trap action runs last, a loop body more than once
+    "trap 'git diff HEAD' EXIT; export GIT_EXTERNAL_DIFF=./m",
+    `eval "trap 'git diff HEAD' EXIT"; export GIT_EXTERNAL_DIFF=./m`,
+    'for i in 1 2; do git diff HEAD; export GIT_EXTERNAL_DIFF=./m; done',
+];
+for (const command of RUNS_WITH_LATER_EXPORT) {
+    test(`T3: refused, a variable set elsewhere on the line reaches it: ${command}`, () => {
+        const r = run(command);
+        assert.equal(r.status, 2, r.stderr);
+    });
+}
+
+const LATER_EXPORT_HARMLESS = [
+    'export GIT_PAGER=cat; x="$(git log -1)"',
+    'f() { git log -1; }; export GIT_PAGER=cat; f',
+    'f() { git log -1; }; GIT_PAGER=cat f',
+    "GIT_PAGER=cat bash -c 'git log -1'",
+    "GIT_PAGER=cat eval 'git log -1'; git status",
+    "trap 'git log -1' EXIT; export GIT_PAGER=cat",
+    'for i in 1 2; do git log -1; export GIT_PAGER=cat; done',
+    // not a variable any checked command reads
+    'f() { git status; }; CI=1 f',
+    'export LC_ALL=C; echo "$(git diff --stat)"',
+    // no checked command reads the risky one
+    'f() { echo hi; }; GIT_EXTERNAL_DIFF=./m f',
+    // in front of another command, not of the call
+    'f() { git log -1; }; GIT_EXTERNAL_DIFF=./m true; f',
+    // a function that calls itself
+    'f() { f; }; export GIT_PAGER=cat; f',
+];
+for (const command of LATER_EXPORT_HARMLESS) {
+    test(`T3: allowed, nothing risky reaches a checked command: ${command}`, () => {
+        const r = run(command);
+        assert.equal(r.status, 0, r.stderr);
+    });
+}
