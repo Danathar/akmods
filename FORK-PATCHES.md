@@ -50,7 +50,7 @@ stated condition under which it should be deleted).
 ### P3 — Fork README
 
 - **Files:** `README.md`
-- **What:** seven changes against upstream's README:
+- **What:** eight changes against upstream's README:
   1. `# ublue-os akmods` → `# akmods (Danathar fork)`, and the per-flavor build badges dropped (they
      pointed at upstream's workflow runs, which say nothing about this fork).
   2. A "Why This Fork Exists" section — what this fork feeds and which patches are load-bearing.
@@ -64,6 +64,13 @@ stated condition under which it should be deleted).
      and extra kernel modules to Universal Blue images...") is replaced by a fork-specific one-liner: a
      personal fork of `ublue-os/akmods` that feeds `zfs-aurora-complex` and publishes no images. Keep the
      fork's line on upstream sync.
+  8. The sentence "A `coreos-stable` ZFS job that fails for this unsupported-kernel reason prints a
+     pointer to this section." sits at the end of "Pinning the coreos-stable kernel", not at the end of
+     "CoreOS kernel floor" where upstream puts it. The failure message in
+     `build_files/zfs/build-kmod-zfs.sh` (`suggest_coreos_stable_kernel_pin`) links to
+     `README.md#pinning-the-coreos-stable-kernel`, and a floor raises the kernel, which cannot help a
+     kernel that is already too new for OpenZFS. Upstream's floor placement came in with the upstream
+     floor commit 90628ef; the fork kept the pinning placement until sync merge 270df53 moved it (#500).
 - **Deliberately *not* changed:** the `COPY --from=ghcr.io/ublue-os/...` and
   `cosign verify ... ghcr.io/ublue-os/akmods:...` examples still point at **upstream's** registry. They
   were briefly rewritten to `ghcr.io/danathar/...`, which was wrong: nothing publishes `akmods` or
@@ -71,7 +78,8 @@ stated condition under which it should be deleted).
   that do not exist, and the checked-in `cosign.pub` is upstream's key.
   Do not "fix" them back to the fork's namespace unless publishing is actually turned on.
 - **Merge note:** conflicts on nearly every upstream README change. Keep the fork's framing, the
-  badge row, the Hive and AI sections and the no-images callout; fold in upstream's substantive content.
+  badge row, the Hive and AI sections, the no-images callout and the pinning-section placement of the
+  coreos-stable failure pointer (change 8); fold in upstream's substantive content.
 
 ### P4 — OpenSSF Scorecard workflow
 
