@@ -29,6 +29,14 @@ name: Nightly compliance
 on:
   schedule:
     - cron: '23 4 * * *'
+  # The files the nightly compares with their originals. A merge that syncs one
+  # is what clears a red comparison; without this the badge stays red until the
+  # next night.
+  push:
+    branches: [main]
+    paths:
+      - tests/fixtures/gate-refusal-corpus.json
+      - policies/check-policies-corpus.json
   workflow_dispatch:
 
 concurrency:
