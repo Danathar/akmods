@@ -2974,3 +2974,63 @@ for (const command of LATER_EXPORT_HARMLESS) {
         assert.equal(r.status, 0, r.stderr);
     });
 }
+
+// `source /dev/stdin` runs the text it is fed in this shell, and `exit` and `source` may run a trap's action
+// with the variable in front of them. Bash and git do what the group says for each of these.
+const RUNS_FED_TEXT = [
+    // the text itself
+    "source /dev/stdin <<< 'git log --output=x'",
+    ". /dev/stdin <<< 'git log --output=x'",
+    "source -- /dev/fd/0 <<< 'git log --output=x'",
+    "builtin source /proc/self/fd/0 <<< 'git log --output=x'",
+    "source /dev/stdin <<'EOF'\ngit log --output=x\nEOF",
+    "echo 'git log --output=x' | source /dev/stdin",
+    "{ echo 'git log --output=x'; } | . /dev/stdin",
+    'source /dev/stdin < fetch-kernel.sh',
+    'cat fetch-kernel.sh | source /dev/stdin',
+    'source /dev/stdin <<< "$(cat fetch-kernel.sh)"',
+    "source /dev/stdin <<< 'git diff HEAD' >.env",
+    // what it leaves behind
+    "source /dev/stdin <<< 'export GIT_EXTERNAL_DIFF=./m'; git diff HEAD",
+    "source /dev/stdin <<< 'cd /tmp'; git diff -- a b",
+    "trap 'git diff -- a b' EXIT; source /dev/stdin <<< 'cd /tmp'",
+    "source /dev/stdin <<'EOF'\ncd /tmp\nEOF\ngit diff -- a b",
+    "source /dev/stdin <<< 'cd certs'; cp x public_key.der",
+    "source /dev/stdin <<< 'f() { git diff HEAD; }'; GIT_EXTERNAL_DIFF=./m f",
+    "GIT_EXTERNAL_DIFF=./m source /dev/stdin <<< 'git diff HEAD'",
+    // a trap's action
+    "trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=./m exit",
+    "trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=./m exit 0",
+    "trap 'git diff HEAD' EXIT; eval 'GIT_EXTERNAL_DIFF=./m exit'",
+    `eval "trap 'git diff HEAD' EXIT"; GIT_EXTERNAL_DIFF=./m exit`,
+    "trap 'git diff HEAD' RETURN; GIT_EXTERNAL_DIFF=./m source /dev/null",
+    "trap 'git diff HEAD' RETURN; GIT_EXTERNAL_DIFF=./m . /dev/null",
+];
+for (const command of RUNS_FED_TEXT) {
+    test(`refused, sourced text or a trap at exit: ${JSON.stringify(command)}`, () => {
+        const r = run(command);
+        assert.equal(r.status, 2, r.stderr);
+    });
+}
+
+const FED_TEXT_HARMLESS = [
+    "source /dev/stdin <<< 'git log -1'",
+    "source /dev/stdin <<< 'export GIT_PAGER=cat'; git log -1",
+    "source /dev/stdin <<< 'cd scripts'; git status",
+    "echo 'cd /tmp' | source /dev/stdin; git status",
+    // a file, not the text on stdin
+    "source ./lib.sh <<< 'git log --output=x'",
+    // the action reads nothing the variable changes, or there is no trap
+    "trap 'echo done' EXIT; GIT_EXTERNAL_DIFF=./m exit",
+    "trap 'git log -1' EXIT; GIT_PAGER=cat exit",
+    "trap 'git log -1' EXIT; exit 1",
+    'git diff HEAD; GIT_EXTERNAL_DIFF=./m exit',
+    // in front of a command that runs no trap
+    "trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=./m true",
+];
+for (const command of FED_TEXT_HARMLESS) {
+    test(`allowed, sourced text or a trap at exit: ${JSON.stringify(command)}`, () => {
+        const r = run(command);
+        assert.equal(r.status, 0, r.stderr);
+    });
+}

@@ -68,7 +68,8 @@
 //       An export counts for every command on the line, also one in a
 //       substitution, a function body, a trap action or a loop, and one written
 //       before the export. A variable in front of a shell, eval, find or a
-//       function call counts for the commands those run.
+//       function call counts for the commands those run, and one in front of
+//       `exit` or `source` for the action of a trap on the line.
 //   T4  git, node, a shell, or a program S1 reads (jq, yq, shellcheck,
 //       actionlint, bats, checkbashisms, shfmt) run through xargs (run-time
 //       arguments: `echo ~/.pypirc | xargs shellcheck`, `xargs -a list shellcheck`).
@@ -2788,16 +2789,23 @@ function withExports(state, env) {
     return watched.length ? { exportedEnv: { ...state.exportedEnv, ...Object.fromEntries(watched) } } : {};
 }
 
+// Builtins that may run a trap's action before they are done: EXIT on `exit`, RETURN on `source`.
+const RUNS_TRAPS = new Set(['exit', 'source', '.']);
+
 /**
  * T3: a refusal for a command that runs with a variable exported elsewhere on the line, or null. A command may run
  * later than it is written (a function body, a trap action, the next pass of a loop) or be read before the export
  * in front of it (a substitution), so once the line exports a watched variable every command on it is checked again
  * with that variable set. As with allexport, order is not modelled, which refuses more, never less. A variable in
  * front of a function call (`GIT_EXTERNAL_DIFF=x f`) reaches the body the same way, and that body may stand in a
- * text around this one (`f() { git diff; }; eval 'GIT_EXTERNAL_DIFF=x f'`).
+ * text around this one (`f() { git diff; }; eval 'GIT_EXTERNAL_DIFF=x f'`). On a line that sets a trap, one in
+ * front of `exit` or `source` reaches the action the same way (`trap 'git diff' EXIT; GIT_EXTERNAL_DIFF=x exit`).
  */
 function laterExportRefusal(command, segments, state) {
-    const calls = segments.filter((words) => state.functions.has(commandWord(words)));
+    const calls = segments.filter((words) => {
+        const name = commandWord(words);
+        return state.functions.has(name) || (state.trapping && RUNS_TRAPS.has(name));
+    });
     const inFront = {};
     for (const words of calls) {
         for (const w of words.slice(0, words.indexOf(commandWord(words))).filter(isAssignment)) {
@@ -2925,6 +2933,21 @@ function readsProgramFromStdin(args) {
         if (a === '--rcfile' || a === '--init-file' || (/[oO]$/.test(a) && !a.startsWith('--'))) i++;
     }
     return i >= args.length || STDIN_FILES.has(args[i]);
+}
+
+/** True when `source` (or `.`) with these arguments runs what it reads on stdin. */
+function sourcesStdin(args) {
+    return STDIN_FILES.has(args[0] === '--' ? args[1] : args[0]);
+}
+
+/**
+ * The segments of the text a here-string or here-document gives `source /dev/stdin`. It runs in this shell, as
+ * eval text does, so a directory change in it moves the shell. What a pipe feeds `source` runs in a subshell.
+ */
+function sourcedSegments(words) {
+    const at = words.findIndex((w) => w === 'source' || w === '.');
+    if (at === -1 || !sourcesStdin(words.slice(at + 1))) return [];
+    return [words.heredocBody, words.hereString].filter((t) => t !== undefined).flatMap((t) => tokenize(t));
 }
 
 /**
@@ -3074,13 +3097,20 @@ function fedTexts(words, feeders) {
     return [...program, ...alone];
 }
 
+/** True when the stdin a command runs as its program holds a host-modifying script (`cat fetch-kernel.sh | bash`). */
+function readsHostScriptOnStdin({ stdinFrom, hereString }, feeders) {
+    // `bash <<< "$(cat fetch-kernel.sh)"`: the here-string expands to the host-modifying script.
+    const hereReads = hereString !== undefined && extractSubstitutions(hereString).some(readsHostScript);
+    return hereReads || (stdinFrom !== undefined && isHostScript(stdinFrom)) || feeders.some(segmentReadsHostScript);
+}
+
 function checkSegment(words, state) {
     spend();
     for (const out of words.outs ?? []) {
         const r = checkWriteTarget(out, state.cwdInCerts, movedKind(state, false));
         if (r) return r;
     }
-    const { stdinFrom, hereString } = words;
+    const { stdinFrom } = words;
     let w = words.slice();
     const inlineEnv = {};
     // Set once the segment runs through xargs: xargs appends words it reads at
@@ -3472,7 +3502,17 @@ function checkSegment(words, state) {
     }
     if (isHostScript(w[0])) return blockHostScript(`Running ${w[0]}`);
     if (cmd === 'source' || cmd === '.') {
-        return args.some(isHostScript) ? blockHostScript(`Sourcing ${args.find(isHostScript)}`) : null;
+        if (args.some(isHostScript)) return blockHostScript(`Sourcing ${args.find(isHostScript)}`);
+        // `source /dev/stdin <<< 'git log --output=x'` runs that text in this shell, as eval does.
+        if (!sourcesStdin(args)) return null;
+        const feeders = pipeFeeders(words);
+        if (readsHostScriptOnStdin(words, feeders)) return blockHostScript(`\`${cmd}\` reading a host-modifying script on stdin`);
+        const outs = words.outs ?? [];
+        for (const text of fedTexts(words, feeders)) {
+            const r = inThisShell(text, outs.length ? { carriedRedirects: { outs } } : {});
+            if (r) return r;
+        }
+        return null;
     }
     if (cmd === 'find') return checkFindExec(args, Object.assign(Object.create(state), passed()), moved, left);
     if (SHELLS.has(cmd)) {
@@ -3542,11 +3582,8 @@ function checkSegment(words, state) {
         // No script operand: the shell reads its program from stdin
         // (`cat fetch-kernel.sh | bash`, `bash -s < fetch-kernel.sh`).
         if (!syntaxOnly && readsProgramFromStdin(args)) {
-            // `bash <<< "$(cat fetch-kernel.sh)"`: the here-string expands to the host-modifying script.
-            const hereReads = hereString !== undefined && extractSubstitutions(hereString).some(readsHostScript);
             const feeders = pipeFeeders(words);
-            const reads = hereReads || (stdinFrom !== undefined && isHostScript(stdinFrom)) || feeders.some(segmentReadsHostScript);
-            if (reads) return blockHostScript(`\`${cmd}\` reading a host-modifying script on stdin`);
+            if (readsHostScriptOnStdin(words, feeders)) return blockHostScript(`\`${cmd}\` reading a host-modifying script on stdin`);
             for (const text of fedTexts(words, feeders)) {
                 const r = checkCommand(text, nested());
                 if (r) return r;
@@ -3655,7 +3692,9 @@ export function checkCommand(command, state = {}) {
     // eval's text and a substitution see the ones around them.
     state.functions = new Set([...(state.functions ?? []), ...definedFunctions(command)]);
     state.knownSegments = [...(state.knownSegments ?? []), ...segments, ...evalTextSegments(segments)];
-    const moves = segments.filter(changesDirectory);
+    const moves = [...segments, ...segments.flatMap(sourcedSegments)].filter(changesDirectory);
+    // T3: kept on the state, so eval text (`trap '...' EXIT; eval 'NAME=x exit'`) sees a trap set around it.
+    state.trapping = Boolean(state.trapping) || /\btrap\b/.test(command);
     // C2: a relative target is read from the checkout root only when nothing
     // has moved the shell before it: one change, in a line not already moved.
     const relativeOk = !state.cwdMoved && moves.length === 1;
@@ -3669,7 +3708,7 @@ export function checkCommand(command, state = {}) {
     // K1: a directory change into a folder that may be .git/hooks makes any relative write a hook write.
     if (moves.some((s) => s.some((x) => x.split('/').some((seg) => segmentMayBe(seg, 'hooks'))))) state.cwdInHooks = true;
     // K1: a directory change into certs/ makes every relative write target in the line one under certs/.
-    if (segments.some((s) => changesDirectory(s) && s.some((x) => /(^|\/)certs(\/|$)/.test(x)))) state.cwdInCerts = true;
+    if (moves.some((s) => s.some((x) => /(^|\/)certs(\/|$)/.test(x)))) state.cwdInCerts = true;
     // K1: `1<>file` opens the file for writing too, but the reader (a pinned shared copy) files it
     // as an input. Read the targets off the text; a `<>` inside quotes refuses more, never less.
     for (const m of command.matchAll(/<>\s*(?:"([^"]*)"|'([^']*)'|([^\s;&|()<>]+))/g)) {
@@ -3760,13 +3799,14 @@ const MAX_EVAL_DEPTH = 4;
 
 /**
  * The segments of the text each eval in `segments` runs, and of any eval in
- * that text. eval runs its text in this shell, so a function it defines
+ * that text, and of the text given to `source /dev/stdin`. eval runs its text in this shell, so a function it defines
  * (`eval 'f() { git diff HEAD; }'; f >.env`) runs those commands when called.
  */
 function evalTextSegments(segments, depth = 0) {
     const out = [];
     for (const words of segments) {
         spend();
+        out.push(...sourcedSegments(words));
         const at = words.findIndex((w) => !isAssignment(w) && !KEYWORDS.has(w));
         if (at === -1 || words[at] !== 'eval') continue;
         const inner = tokenize(words.slice(at + 1).join(' '));
