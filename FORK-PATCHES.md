@@ -111,7 +111,9 @@ stated condition under which it should be deleted).
   `docs/branch-protection.md`) come from these workflows. `tests/unit/` pins P1, P2, P4, P6, T1, T4 and T6, so
   an upstream merge that silently reverts one of them now fails CI instead of reaching
   `zfs-aurora-complex`. The `nightly-compliance` tracking issue is also opened or updated when a
-  scheduled run has a check that ended `cancelled`, as a job stopped for running too long does (#367).
+  scheduled run has a check that ended `cancelled`, as a job stopped for running too long does (#367). `nightly-compliance`
+  also runs on a push to `main` that changes a file it compares with another repository, so a merged sync
+  clears the badge (#505).
 - **Why:** the repository is worked by Hive agents; these files are their directions and the gates
   they cannot merge around.
 - **Merge note:** all but `.gitignore` are new files upstream does not have, so a merge only

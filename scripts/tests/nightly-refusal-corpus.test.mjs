@@ -137,3 +137,16 @@ test('a corpus copy behind its original fails when the commit list cannot be rea
     assert.equal(errors(run).length, 1, run.stdout);
     assert.match(run.stdout, /^::warning::could not list the recent versions of /m);
 });
+
+// The badge shows the last run on main, so a sync has to start one. Every file
+// the workflow compares with another repository's copy must be in the list.
+test('a merge that syncs a compared file runs the nightly again', () => {
+    const push = /^on:\n(?:(?: .*)?\n)*? {2}push:\n {4}branches: \[main\]\n {4}paths:\n((?: {6}- .*\n)+)/m.exec(workflow);
+    assert.ok(push, 'nightly-compliance.yml has no push trigger limited to main and to paths');
+    const listed = push[1].trim().split('\n').map((line) => line.trim().slice(2));
+    const compared = new Set([
+        ...[...workflow.matchAll(/^ +compare (\S+) Danathar\//gm)].map((match) => match[1]),
+        ...[...workflow.matchAll(/^ +CORPUS: (\S+)$/gm)].map((match) => match[1]),
+    ]);
+    assert.deepEqual([...listed].sort(), [...compared].sort());
+});
