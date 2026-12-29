@@ -149,6 +149,14 @@ test('workflows: top-level write and write-all fail', () => {
     assert.match(v, /b\.yml:\d+: permissions: write-all/);
 });
 
+test('workflows: top-level write in an inline map fails', () => {
+    const w = tree({
+        '.github/workflows/a.yml': GOOD_WF.replace('permissions:\n  contents: read', 'permissions: { contents: write }'),
+    });
+    const v = checkWorkflows(w.root, policy('workflow-permissions'), upstream, w.files).join('\n');
+    assert.match(v, /a\.yml:4: top-level permissions grant write/);
+});
+
 test('workflows: job-level write is allowed', () => {
     const body = GOOD_WF.replace('    runs-on', '    permissions:\n      packages: write\n    runs-on');
     const { root, files } = tree({ '.github/workflows/ok.yml': body });
@@ -450,6 +458,20 @@ test('ruleset: missing non_fast_forward and non-strict fail', () => {
     assert.match(v, /strict_required_status_checks_policy/);
 });
 
+test('ruleset: disabled enforcement, another target branch and an unlisted check fail', () => {
+    const root = rulesetTree((rs) => {
+        rs.enforcement = 'disabled';
+        rs.conditions.ref_name.include = ['refs/heads/other'];
+        const c = rs.rules.find((r) => r.type === 'required_status_checks').parameters;
+        c.required_status_checks.push({ context: 'extra', integration_id: policy('ruleset').integrationId });
+    });
+    assert.deepEqual(checkRuleset(root, policy('ruleset')), [
+        '.github/rulesets/main.json: enforcement must be "active"',
+        '.github/rulesets/main.json: must target ~DEFAULT_BRANCH',
+        '.github/rulesets/main.json: required check "extra" is not in policies/ruleset.json',
+    ]);
+});
+
 // -------------------------------------------------------------- risk tiers
 
 const config = load('risk-config.json');
@@ -486,6 +508,69 @@ test('risk tiers: tier name and review drift fail', () => {
     const v = checkRiskTiers(cfg, doc, repoFiles).join('\n');
     assert.match(v, /tier 1 is named "critical"/);
     assert.match(v, /tier 2 review is "hive"/);
+});
+
+test('risk tiers: duplicate tier numbers, an undefined default tier and an empty tier list fail', () => {
+    const cfg = structuredClone(config);
+    cfg.tiers.push(structuredClone(cfg.tiers[0]));
+    cfg.default_tier = 9;
+    assert.deepEqual(checkRiskTiers(cfg, doc, repoFiles), [
+        'risk-config.json: duplicate tier numbers',
+        'risk-config.json: default_tier 9 is not a defined tier',
+    ]);
+    assert.deepEqual(checkRiskTiers({ ...config, tiers: [] }, doc, repoFiles), [
+        'risk-config.json: "tiers" must be a non-empty array',
+    ]);
+});
+
+test('risk tiers: a malformed, missing or extra table row fails', () => {
+    const row = doc.split('\n').find((l) => /^\|\s*4\s*\|/.test(l));
+    const malformed = checkRiskTiers(config, doc.replace(row, () => '| 4 | low |'), repoFiles);
+    assert.deepEqual(malformed, [
+        'docs/risk-tiers.md: malformed tier row "| 4 | low |" (need 5 columns)',
+        `docs/risk-tiers.md: tier 4 (${config.tiers.find((t) => t.tier === 4).name}) is in risk-config.json but not in the table`,
+    ]);
+    const extra = doc.replace(row, () => `${row}\n${row.replace('4', '5')}`);
+    assert.deepEqual(checkRiskTiers(config, extra, repoFiles), [
+        'docs/risk-tiers.md: tier 5 is in the table but not in risk-config.json',
+    ]);
+});
+
+// ---------------------------------------------------------------- checkAll
+
+test('checkAll: a violation of each policy reaches the combined result', () => {
+    const policies = Object.fromEntries(
+        ['upstream-owned', 'signing-keys', 'workflow-permissions', 'repo-target', 'fork-patches', 'ruleset'].map(
+            (name) => [`policies/${name}.json`, JSON.stringify(policy(name))],
+        ),
+    );
+    const { root } = tree({
+        ...policies,
+        ...GOOD_PATCHES,
+        'images.yaml': 'base: &b\n  org: ublue-os\n',
+        'notes.txt': PEM,
+        '.github/workflows/a.yml': GOOD_WF.replace('contents: read', 'contents: write').replace(
+            'echo hi',
+            'gh pr merge 1',
+        ),
+        '.github/rulesets/main.json': JSON.stringify({ ...load('.github/rulesets/main.json'), enforcement: 'disabled' }),
+        'risk-config.json': JSON.stringify({ ...config, tiers: [] }),
+        'docs/risk-tiers.md': doc,
+    });
+    const v = checkAll(root).join('\n');
+    assert.match(v, /^notes\.txt.*private key/im);
+    assert.match(v, /a\.yml:\d+: top-level permissions grant write/);
+    assert.match(v, /a\.yml:\d+: .*gh pr merge/);
+    assert.match(v, /P1 reverted/);
+    assert.match(v, /enforcement must be "active"/);
+    assert.match(v, /"tiers" must be a non-empty array/);
+});
+
+test('checkAll: a policy file that is not JSON and a missing tier table are reported', () => {
+    const { root } = tree({ 'policies/ruleset.json': '{', 'risk-config.json': JSON.stringify(config) });
+    const v = checkAll(root);
+    assert.ok(v.some((x) => x.startsWith('policies/ruleset.json: invalid JSON (')), v.join('\n'));
+    assert.ok(v.includes('docs/risk-tiers.md: missing'), v.join('\n'));
 });
 
 test('classify: most dangerous matching tier wins; unknown is the default tier', () => {
