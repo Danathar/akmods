@@ -425,9 +425,13 @@ removable dead weight during a merge.
 
 The consumers also choose the kernel. Before `just build`, each writes the kernel release of its base image to
 `cache.json` under `AKMODS_BUILDDIR` (`ci_tools/akmods_build_and_publish.py`). `just cache-kernel-version` deletes
-a record that its `valid()` filter refuses, looks up Fedora's current kernel instead, and exits 0. So when a
-merge adds a rule to `valid()` or extends `kernel_floor` / `kernel_pin` to `main`, the consumers must write the
-new field first. `tests/unit/consumer_kernel_record.bats` fails until the two agree.
+a record that its `valid()` filter refuses, looks up Fedora's current kernel instead, and exits 0.
+
+Before merging a change that makes `valid()` require a new field, have both consumers write that field. Do not extend
+`kernel_floor` / `kernel_pin` to `main`: no order is safe. `valid()` requires both to be empty for `main` today, so a
+consumer that writes either one before the merge has its record discarded, and after the merge a record without it is.
+`tests/unit/consumer_kernel_record.bats` checks its own copy of the consumers' record and never reads their
+repositories. Update that copy only after both consumers write the new field; a passing test does not show that they do.
 
 `Build MAIN akmods` was briefly enabled (2026-07-26 → 2026-07-30) while testing the retired T2 target,
 then switched back off. This state lives in GitHub repository settings, not in any file here, so `git
