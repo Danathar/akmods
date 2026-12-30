@@ -2994,6 +2994,10 @@ const RUNS_FED_TEXT = [
     "source /dev/stdin <<< 'export GIT_EXTERNAL_DIFF=./m'; git diff HEAD",
     "source /dev/stdin <<< 'cd /tmp'; git diff -- a b",
     "trap 'git diff -- a b' EXIT; source /dev/stdin <<< 'cd /tmp'",
+    // the trap action stands before the text that moves the shell, so only the line-wide reading sees the move
+    "trap 'git diff -- a b' EXIT; . /dev/stdin <<< 'cd /tmp'",
+    "trap 'git diff -- a b' EXIT; builtin source /dev/stdin <<< 'cd /tmp'",
+    "trap 'git diff -- a b' EXIT; source /dev/stdin x <<< 'cd /tmp'",
     "source /dev/stdin <<'EOF'\ncd /tmp\nEOF\ngit diff -- a b",
     "source /dev/stdin <<< 'cd certs'; cp x public_key.der",
     "source /dev/stdin <<< 'f() { git diff HEAD; }'; GIT_EXTERNAL_DIFF=./m f",
@@ -3020,6 +3024,10 @@ const FED_TEXT_HARMLESS = [
     "echo 'cd /tmp' | source /dev/stdin; git status",
     // a file, not the text on stdin
     "source ./lib.sh <<< 'git log --output=x'",
+    "source ./lib.sh <<< 'cd /tmp'; git diff -- a b",
+    // not `source`, so the text fed to it moves nothing
+    "cat /dev/stdin <<< 'cd /tmp'; git diff -- a b",
+    "/dev/stdin <<< 'cd /tmp'; git diff -- a b",
     // the action reads nothing the variable changes, or there is no trap
     "trap 'echo done' EXIT; GIT_EXTERNAL_DIFF=./m exit",
     "trap 'git log -1' EXIT; GIT_PAGER=cat exit",
