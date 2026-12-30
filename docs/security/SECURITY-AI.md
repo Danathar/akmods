@@ -180,7 +180,11 @@ Writes and host safety:
   `cat <<'EOF' | bash`). The printing command may stand in a group or behind a
   wrapper, and the shell behind another program (`setarch x86_64 sh`). Harmless
   text passes, and so does text for a shell that has a script of its own. More
-  than 65536 printed characters are refused unread.
+  than 65536 printed characters are refused unread. Text fed to
+  `source /dev/stdin` (or `. /dev/stdin`) is checked the same way
+  (`source /dev/stdin <<< 'git log --output=x'`), and because it runs in the
+  same shell, what a here-string or here-document there exports, and where it
+  moves the shell, counts for the rest of the line.
 - **Pre-approved tools:** options that make `node --test`, `actionlint`, `yq`,
   `bats` or `bash -n` run other code or write files; a `bats` test file or
   `--setup-suite-file` that may lie outside the checkout (bats runs the top
@@ -305,7 +309,9 @@ Git commands that could run a program, or read or write a file:
   is refused too, although git ran first. A variable in front of a function
   call, a shell, `eval` or `find` counts for the commands those run
   (`GIT_EXTERNAL_DIFF=x f`, `GIT_EXTERNAL_DIFF=x bash -c 'git diff'`), and what
-  `eval` text exports counts after it. The same holds for the variables that
+  `eval` text exports counts after it. On a line that sets a trap, a variable in
+  front of `exit` or `source` counts for the trap's action
+  (`trap 'git diff' EXIT; GIT_EXTERNAL_DIFF=x exit`). The same holds for the variables that
   `node`, `just`, `bats` and `npx bats` are refused with. A function defined by
   an earlier Bash call is not seen.
 - **Variables that load or run code:** assigning an `LD_*` variable,
@@ -404,8 +410,8 @@ Do not rely on the guard for these. Putting one behind a program such as
   `git branch -D topic`, `skopeo inspect --registries-conf ./.env` and a
   read-only `gh` command with `--jq env`.
 - Text that reaches a shell another way than section 7 lists: from a file or
-  another program's output, through `source /dev/stdin` or `bash <(echo ...)`,
-  or piped into a group where the shell is not the first command
+  another program's output, through `bash <(echo ...)` or
+  `source <(echo ...)`, or piped into a group where the shell is not the first command
   (`echo '...' | { true; bash; }`).
 - Deliberate disguise, such as a command name held in a variable or a script
   written to disk and then run, and a host script named behind a program the
