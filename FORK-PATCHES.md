@@ -123,7 +123,8 @@ stated condition under which it should be deleted).
   workflow a `build` prefix; and renaming a job in `ci.yml`, `coverage-gate.yml`, `agent-tooling.yml`
   or `policy-check.yml` blocks every merge until the ruleset is updated (procedure in
   `docs/branch-protection.md`). Adding a patch to this file without a `# covers:` bats test fails the
-  `Coverage gate` check unless it is exempted in `.coverage-thresholds.json`.
+  `Coverage gate` check unless it is exempted in `.coverage-thresholds.json`. The same check fails
+  when the bats test floor there is under 80% of the number of bats tests (#513).
 - **Corpus:** `tests/fixtures/gate-refusal-corpus.json` stays byte-for-byte aligned with
   `atomic-image-builder`; its pinned hash and runner include rows with an
   outside-checkout working directory. The nightly compare also accepts any version

@@ -18,7 +18,7 @@ tooling* are sound; it does **not** prove a real kernel/akmod build works. Real 
 | `Lint (actionlint)` | `ci.yml` | Workflow syntax / expression / pinning problem. | `actionlint` locally. |
 | `Unit tests (bats)` | `ci.yml` | Behaviour of a shell function regressed (e.g. the ZFS configure-argument gate, P2 name lookup). | `tests/install-tools.sh "$HOME/.local/bin"` for the pinned `just` and `yq`, then `npx --yes bats@1.11.1 tests/unit`; without them on `PATH` the tests that need them are skipped, not run. |
 | `E2E (fedora container)` | `ci.yml` | Scripts fail in a real Fedora userland (missing `git`/`jq`-class gaps). | Read the job log; reproduce with `tests/e2e/run.sh` **in CI only** on shared hosts. |
-| `Coverage gate` | `coverage-gate.yml` | Test coverage fell under `.coverage-thresholds.json`. | Add tests; never lower the threshold to pass. |
+| `Coverage gate` | `coverage-gate.yml` | Test coverage fell under `.coverage-thresholds.json`, or its bats test floor is under 80% of the test count. | Add tests, or raise `bats.floor.tests`; never lower a threshold to pass. |
 | `Agent tooling (node --test)` | `agent-tooling.yml` | A Node script or hook (`scripts/`, `.claude/hooks/`) is broken. | `node --test`. |
 | `Mutation check on changed lines (advisory)` | `agent-tooling.yml` (pull requests only; never required) | A changed line of the guard hook, its reader or a `scripts/*.mjs` script can be broken without any test failing. | Read the step summary; add a test, or accept the survivor in `.mutation-survivors.json`. See [below](#mutation-check-on-changed-lines). |
 | `policy-check` | `policy-check.yml` | A change violates the policies in `policies/` / [risk tiers](risk-tiers.md). | Read the check's message; fix the change, not the policy. |

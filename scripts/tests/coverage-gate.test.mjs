@@ -68,6 +68,19 @@ test('too few bats tests fails', () => {
     assert.match(r.failures.join('\n'), /bats: 1 tests is below the 2 floor/);
 });
 
+test('a test floor under 80% of the real count fails and names the lowest floor allowed', () => {
+    const tagged = new Set(['P1', 'T3']);
+    const withFloor = (tests) => evaluate({ ...cfg, bats: { floor: { tests } } }, parseRegistry(registryMd), tagged, 106);
+    const low = withFloor(84);
+    assert.deepEqual(low.failures, ['bats: the 84 floor is under 80% of the 106 tests; raise bats.floor.tests in .coverage-thresholds.json to at least 85']);
+    assert.match(renderTable(low.rows), /\| bats tests \| 106 \| 84 \| FLOOR TOO LOW \|/);
+    assert.deepEqual(withFloor(85).failures, []);
+    // exactly 80% passes, one test more does not
+    const at = (count) => evaluate({ ...cfg, bats: { floor: { tests: 100 } } }, parseRegistry(registryMd), tagged, count).failures.length;
+    assert.equal(at(125), 0);
+    assert.equal(at(126), 1);
+});
+
 test('missing floors fail instead of passing silently', () => {
     const r = evaluate({ patches: {}, bats: {} }, parseRegistry(registryMd), new Set(), 0);
     assert.equal(r.failures.length, 2);
