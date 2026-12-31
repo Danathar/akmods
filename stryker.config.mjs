@@ -23,7 +23,7 @@ export default {
     // The command runner cannot tell which test covers which mutant.
     coverageAnalysis: 'off',
     mutate: ['.claude/hooks/*.mjs'],
-    // The guard tests take about 19 s per run and run once per mutant.
+    // The guard tests take about 15 s per run and run once per mutant.
     concurrency: 4,
     timeoutMS: 60000,
     ignorePatterns: ['/build', '/reports'],

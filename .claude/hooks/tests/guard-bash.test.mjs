@@ -1,8 +1,11 @@
-// Tests for .claude/hooks/guard-bash.mjs. Each case spawns the hook exactly as
-// Claude Code does: JSON on stdin, decision from the exit code (0 allow, 2
-// block) and stderr. One block case per rule (G1-G5, T1-T5, N1, H1-H6, L1, C1-C2, K1 in
-// the hook's header), each next to the allowed counterpart that must keep
-// working.
+// Tests for .claude/hooks/guard-bash.mjs. Most cases call checkCommand(), the
+// whole decision, in this process (run()): starting node once per case took
+// most of the suite's time, and the mutation check runs the suite once per
+// mutant. The cases about the hook as a program (its input, environment, exit
+// code, stderr and time limit) spawn it as Claude Code does (runHook()): JSON
+// on stdin, decision from the exit code (0 allow, 2 block) and stderr.
+// One block case per rule (G1-G5, T1-T5, N1, H1-H6, L1, C1-C2, K1 in the
+// hook's header), each next to the allowed counterpart that must keep working.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -10,8 +13,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { arithmeticAsText, expandWrapperOptions, globMatches, tokenize } from '../shell-reader.mjs';
-import { startState } from '../guard-bash.mjs';
+import { arithmeticAsText, expandWrapperOptions, globMatches, OverBudget, startBudget, tokenize } from '../shell-reader.mjs';
+import { BUDGET_MS, checkCommand, startState } from '../guard-bash.mjs';
 
 const HOOK = fileURLToPath(new URL('../guard-bash.mjs', import.meta.url));
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -19,19 +22,36 @@ const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 // The hook also reads which watched variables it inherited (#461), so the ones the
 // machine running these tests exports are taken out: a row must not depend on them.
 // NODE_* stays, since the coverage run needs NODE_V8_COVERAGE in the hook.
-const CLEAN_ENV = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => !/^(?:GIT_|JUST_|BATS_|(?:PAGER|EDITOR|VISUAL|LESSOPEN|LESSCLOSE)$)/.test(k))
-);
+for (const k of Object.keys(process.env)) {
+    if (/^(?:GIT_|JUST_|BATS_|(?:PAGER|EDITOR|VISUAL|LESSOPEN|LESSCLOSE)$)/.test(k)) delete process.env[k];
+}
 
 /**
- * `cwd`, when given, is sent as the shell's directory, the way Claude Code reports it between calls.
- * `inherited` adds variables the session exports to the hook's environment.
+ * Decide on one command in this process, with the exit code and stderr main()
+ * gives it. Any error but OverBudget fails the test; main() would refuse on it.
+ * `cwd`, when given, is the shell's directory, the way Claude Code reports it between calls.
  */
-function run(command, toolName = 'Bash', cwd = undefined, inherited = {}) {
+function run(command, cwd = undefined) {
+    startBudget(BUDGET_MS);
+    try {
+        const result = checkCommand(command, startState(cwd));
+        return result ? { status: 2, stderr: `guard-bash: ${result.reason}\n` } : { status: 0, stderr: '' };
+    } catch (err) {
+        if (!(err instanceof OverBudget)) throw err;
+        // main() words this refusal, so ask the program.
+        return runHook(command, 'Bash', cwd);
+    } finally {
+        // The clock is shared by the module: stop it for tests that call the reader directly.
+        startBudget(Infinity);
+    }
+}
+
+/** Run the hook as Claude Code does. `inherited` adds variables the session exports to its environment. */
+function runHook(command, toolName = 'Bash', cwd = undefined, inherited = {}) {
     const payload = { tool_name: toolName, tool_input: { command } };
     if (cwd !== undefined) payload.cwd = cwd;
     const input = JSON.stringify(payload);
-    return spawnSync(process.execPath, [HOOK], { input, encoding: 'utf8', env: { ...CLEAN_ENV, ...inherited } });
+    return spawnSync(process.execPath, [HOOK], { input, encoding: 'utf8', env: { ...process.env, ...inherited } });
 }
 
 const allowed = [
@@ -2574,7 +2594,7 @@ const exportedAlready = [
 for (const [inherited, command, name] of exportedAlready) {
     const session = Object.entries(inherited).map(([k, v]) => `${k}=${v}`).join(' ') || 'nothing';
     test(`session exports ${session}: ${name ? 'blocks' : 'allows'} ${command} (#461)`, () => {
-        const r = run(command, 'Bash', undefined, inherited);
+        const r = runHook(command, 'Bash', undefined, inherited);
         if (name) {
             assert.equal(r.status, 2, `expected block, got ${r.status}`);
             // every git refusal lists GIT_EDITOR and PAGER as allowed names, so look for the one it says is set
@@ -2620,7 +2640,7 @@ const fromCwd = [
 ];
 for (const [dir, command, refused] of fromCwd) {
     test(`from cwd ${dir || '.'}: ${refused ? 'blocks' : 'allows'} ${command}`, () => {
-        const r = run(command, 'Bash', join(ROOT, dir));
+        const r = run(command, join(ROOT, dir));
         if (refused) {
             assert.equal(r.status, 2, `expected block, got ${r.status}`);
             assert.match(r.stderr, /signing material/);
@@ -2686,7 +2706,7 @@ const movedCwd = [
 for (const [cwd, command, refused] of movedCwd) {
     const where = relative(ROOT, cwd).startsWith('..') ? 'outside the checkout' : relative(ROOT, cwd) || '.';
     test(`from cwd ${where}: ${refused ? 'blocks' : 'allows'} ${command} (#352)`, () => {
-        const r = run(command, 'Bash', cwd);
+        const r = run(command, cwd);
         if (refused) {
             assert.equal(r.status, 2, `expected block, got ${r.status}`);
             assert.match(r.stderr, /directory change/);
@@ -2700,19 +2720,34 @@ for (const [cwd, command, refused] of movedCwd) {
 // refused and how to recover: the directory came from an earlier call, and it
 // must cd back to the checkout root (#352).
 test('C1 refusal from a session cwd explains the earlier cd and how to recover (#352)', () => {
-    const r = run('just --evaluate', 'Bash', join(ROOT, 'docs'));
+    const r = run('just --evaluate', join(ROOT, 'docs'));
     assert.equal(r.status, 2, `expected block, got ${r.status}`);
     assert.match(r.stderr, /that directory's code\. A cd in an earlier call counts too/);
     assert.match(r.stderr, /the shell keeps its directory\. Run them from the checkout root \(cd back to it first\)/);
     assert.match(r.stderr, /with no cd\/pushd\/popd in the same command line\./);
 });
 
+test('the hook program answers as checkCommand() does: exit code, stderr and the payload folder', () => {
+    for (const [command, cwd, status] of [
+        ['git status', undefined, 0],
+        ['sudo true', undefined, 2],
+        ['just --evaluate', ROOT, 0],
+        ['just --evaluate', join(ROOT, 'docs'), 2],
+    ]) {
+        const label = `${command} from ${cwd}`;
+        const hook = runHook(command, 'Bash', cwd);
+        assert.equal(hook.status, status, `${label}: ${hook.stderr}`);
+        assert.equal(hook.stdout, '', label);
+        assert.deepEqual({ status: hook.status, stderr: hook.stderr }, run(command, cwd), label);
+    }
+});
+
 test('ignores non-Bash tools', () => {
-    assert.equal(run('gh pr create', 'Edit').status, 0);
+    assert.equal(runHook('gh pr create', 'Edit').status, 0);
 });
 
 test('empty command is allowed', () => {
-    assert.equal(run('').status, 0);
+    assert.equal(runHook('').status, 0);
 });
 
 test('malformed hook input fails closed', () => {
