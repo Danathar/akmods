@@ -12,8 +12,8 @@
         "extraTags": ["GEN"]
     },
     "bats": {
-        "measured": { "tests": 29 },
-        "floor": { "tests": 25 }
+        "measured": { "tests": 106 },
+        "floor": { "tests": 100 }
     },
     "lcov_areas": {
         ".claude/hooks/guard-bash.mjs": {

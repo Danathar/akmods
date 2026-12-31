@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -269,4 +269,22 @@ test('CLI --lcov with a bare trailing flag names no file in its message', () => 
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
+});
+
+// The floor only stops deleted tests while it stays near the real count: at 25
+// it would have let 81 of 106 tests go. A quarter of headroom keeps most pull
+// requests that add tests from having to touch it.
+test('the bats test floor in .coverage-thresholds.json is at least 80% of the tests in tests/unit', () => {
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const real = JSON.parse(readFileSync(join(root, '.coverage-thresholds.json'), 'utf8'));
+    const dir = join(root, real.testsDir);
+    const count = readdirSync(dir)
+        .filter((name) => name.endsWith('.bats'))
+        .reduce((sum, name) => sum + parseBats(readFileSync(join(dir, name), 'utf8')).tests, 0);
+    const floor = real.bats.floor.tests;
+    assert.ok(count > 0, `no bats tests found in ${dir}`);
+    assert.ok(
+        floor >= count * 0.8,
+        `the floor of ${floor} is too far below the ${count} bats tests; set bats.floor.tests to about ${Math.floor(count * 0.95)} and bats.measured.tests to ${count}`
+    );
 });
