@@ -2,8 +2,9 @@ name: Coverage gate
 
 # Fails a pull request or a push to main when the share of testable
 # FORK-PATCHES.md entries that carry a bats test (or the bats test count) drops
-# below the floors in .coverage-thresholds.json. See scripts/coverage-gate.mjs
-# for why this repo gates on patch coverage rather than kcov line coverage.
+# below the floors in .coverage-thresholds.json, or when the test count floor is
+# under 80% of the real count. See scripts/coverage-gate.mjs for why this repo
+# gates on patch coverage rather than kcov line coverage.
 
 on:
   pull_request:

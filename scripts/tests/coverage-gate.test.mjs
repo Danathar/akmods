@@ -39,6 +39,7 @@ test('passes when every required patch is tagged and the test floor is met', () 
     const r = evaluate(cfg, parseRegistry(registryMd), new Set(['P1', 'T3', 'GEN']), 2);
     assert.deepEqual(r.failures, []);
     assert.match(renderTable(r.rows), /\| fork patches with a bats test \| 100\.00% \(2\/2\) \| 100% \| ok \|/);
+    assert.match(renderTable(r.rows), /\| bats tests \| 2 \| 2 \| ok \|/);
 });
 
 test('retired and exempt patches are not required', () => {
@@ -66,6 +67,20 @@ test('an exempt id that is not in the registry fails', () => {
 test('too few bats tests fails', () => {
     const r = evaluate(cfg, parseRegistry(registryMd), new Set(['P1', 'T3']), 1);
     assert.match(r.failures.join('\n'), /bats: 1 tests is below the 2 floor/);
+    assert.match(renderTable(r.rows), /\| bats tests \| 1 \| 2 \| BELOW FLOOR \|/);
+});
+
+test('a test floor under 80% of the real count fails and names the lowest floor allowed', () => {
+    const tagged = new Set(['P1', 'T3']);
+    const withFloor = (tests) => evaluate({ ...cfg, bats: { floor: { tests } } }, parseRegistry(registryMd), tagged, 106);
+    const low = withFloor(84);
+    assert.deepEqual(low.failures, ['bats: the 84 floor is under 80% of the 106 tests; raise bats.floor.tests in .coverage-thresholds.json to at least 85']);
+    assert.match(renderTable(low.rows), /\| bats tests \| 106 \| 84 \| FLOOR TOO LOW \|/);
+    assert.deepEqual(withFloor(85).failures, []);
+    // exactly 80% passes, one test more does not
+    const at = (count) => evaluate({ ...cfg, bats: { floor: { tests: 100 } } }, parseRegistry(registryMd), tagged, count).failures.length;
+    assert.equal(at(125), 0);
+    assert.equal(at(126), 1);
 });
 
 test('missing floors fail instead of passing silently', () => {

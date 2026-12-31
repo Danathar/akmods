@@ -8,7 +8,9 @@
 //   1. patch coverage: active, non-exempt patches (### P1 / ### T3 headings in
 //      FORK-PATCHES.md) that have at least one `# covers: <id>` tag directly above
 //      an `@test` in tests/unit/*.bats, against a percentage floor;
-//   2. a floor on the total number of bats tests (guards against deleting tests);
+//   2. a floor on the total number of bats tests (guards against deleting tests),
+//      which must itself be at least 80% of that number, so it is raised as tests
+//      are added;
 //   3. tags that name no known patch (typos, patches removed from the registry)
 //      are failures, so tags cannot rot.
 // Thresholds live in .coverage-thresholds.json.
@@ -100,9 +102,15 @@ export function evaluate(cfg, patches, tags, testCount) {
     if (typeof testFloor !== 'number') {
         failures.push('bats.floor.tests: no floor configured');
     } else {
-        const ok = testCount >= testFloor;
-        rows.push({ area: 'bats tests', measured: String(testCount), floor: String(testFloor), ok });
-        if (!ok) failures.push(`bats: ${testCount} tests is below the ${testFloor} floor`);
+        const enough = testCount >= testFloor;
+        // 80% of the count, rounded up, in integers so the boundary is exact.
+        const lowest = Math.ceil((testCount * 4) / 5);
+        const close = testFloor >= lowest;
+        rows.push({ area: 'bats tests', measured: String(testCount), floor: String(testFloor), ok: enough && close, failText: enough ? 'FLOOR TOO LOW' : 'BELOW FLOOR' });
+        if (!enough) failures.push(`bats: ${testCount} tests is below the ${testFloor} floor`);
+        if (!close) {
+            failures.push(`bats: the ${testFloor} floor is under 80% of the ${testCount} tests; raise bats.floor.tests in .coverage-thresholds.json to at least ${lowest}`);
+        }
     }
     return { rows, failures };
 }
