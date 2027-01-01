@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 import {
     auditPr,
@@ -425,4 +427,33 @@ test('--commits adds a commits section; a bad commits file exits 2', () => {
     assert.match(out, /\[ddddddd\]\(u\) x \| Danathar \| marker/);
     files['commits.json'] = '{}';
     assert.equal(main(args, (p) => files[p], () => {}), 2);
+});
+
+test('--limit refuses anything but a positive whole number, and a flag needs its value', () => {
+    // No list is ever as long as `abc`, so accepting it would let a cut-off list pass.
+    for (const bad of ['abc', '0', '-1', '1.5']) {
+        assert.throws(() => parseArgs(['--limit', bad]), /--limit must be a positive integer/, bad);
+    }
+    assert.equal(parseArgs(['--limit', '1']).limit, 1);
+    assert.throws(() => parseArgs(['--limit']), /--limit needs a value/);
+    assert.equal(run(['--limit', '2', '--output', 'x.md'], [pr()]).code, 0);
+});
+
+test('a clean report says so, and an empty commit list is named', () => {
+    const md = renderMarkdown(buildReport([pr()]), []);
+    assert.match(md, /\| ok \|\n/);
+    assert.match(md, /All audited agent PRs meet the audit-trail requirements\./);
+    assert.match(md, /No agent-made commits found in the commit list\./);
+});
+
+test('run as a command, the script reads the list, prints the report and hands back its exit code', () => {
+    const script = fileURLToPath(new URL('../ai-audit-report.mjs', import.meta.url));
+    const cli = (argv, prs) =>
+        spawnSync(process.execPath, [script, ...argv], { encoding: 'utf8', input: JSON.stringify(prs) });
+    const bad = cli(['--strict'], [pr({ mergedBy: null })]);
+    assert.equal(bad.status, 1, bad.stderr);
+    assert.match(bad.stdout, /violates: human-merge/);
+    const unusable = cli(['--strict'], {});
+    assert.equal(unusable.status, 2);
+    assert.match(unusable.stderr, /^ai-audit-report: input must be a JSON array/);
 });
