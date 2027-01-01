@@ -72,7 +72,7 @@ unpinned everywhere. The `mutation` job in `agent-tooling.yml` does that audit o
 - **Result:** exit 0 means no new survivor, 1 a new survivor (each listed in the step summary with a
   ready-to-fill ledger entry), 2 the check could not run. The job has `continue-on-error: true`, is never a
   required check, is skipped for `chore: sync upstream` pull requests, and has a 45 minute timeout (a full
-  guard test run is about 15 s and runs once per mutant; a typical hook fix is 100 to 300 mutants).
+  guard test run is about 4 s and runs once per mutant; a typical hook fix is 100 to 300 mutants).
 - **Time budget:** the job passes `--budget-minutes 35`, so a large change cannot run into the 45 minute job
   timeout, which would end the job as `cancelled` and block the merge (#216). At the budget the Stryker run in
   progress is killed with its test processes, the remaining groups are skipped, and the log, a `::warning::`
