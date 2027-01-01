@@ -3077,3 +3077,15 @@ for (const command of FED_TEXT_HARMLESS) {
         assert.equal(r.status, 0, r.stderr);
     });
 }
+
+// A quote inside `(( ))` hides a `)`, so the `#` after it is still arithmetic,
+// not a comment, and is blanked. One after the closing `))` is left alone.
+test('quoted text inside (( )) does not end the arithmetic', () => {
+    for (const [input, expected] of [
+        ['(( a["x))"] # b )) # c', '(( a["x))"]   b )) # c'],
+        // a backslash escapes a double quote, so the string goes on
+        ['(( a["\\"))"] # b )) # c', '(( a["\\"))"]   b )) # c'],
+        // but not a single one, so the string ends there
+        ["(( a['\\'] # b )) # c", "(( a['\\']   b )) # c"],
+    ]) assert.equal(arithmeticAsText(input), expected, input);
+});
