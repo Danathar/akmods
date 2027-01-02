@@ -188,6 +188,22 @@ test('workflows: event text in a run script fails; env passthrough passes', () =
     assert.deepEqual(checkWorkflows(ok.root, policy('workflow-permissions'), upstream, ok.files), []);
 });
 
+test('workflows: bracket access and a lone } do not hide event text in a run script', () => {
+    for (const e of [
+        "github['head_ref']",
+        "github[ 'head_ref' ]",
+        // a } outside a single-quoted string, with no second } after it
+        'format("{0}", github.event.issue.title)',
+    ]) {
+        const bad = tree({ '.github/workflows/new.yml': GOOD_WF.replace('echo hi', `echo "\${{ ${e} }}"`) });
+        assert.match(
+            checkWorkflows(bad.root, policy('workflow-permissions'), upstream, bad.files).join('\n'),
+            /in a run script/,
+            e,
+        );
+    }
+});
+
 // ------------------------------------------------------------- repo target
 
 test('repo-target: gh writes with the repo flag pass', () => {
