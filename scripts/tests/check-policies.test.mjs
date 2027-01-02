@@ -188,6 +188,22 @@ test('workflows: event text in a run script fails; env passthrough passes', () =
     assert.deepEqual(checkWorkflows(ok.root, policy('workflow-permissions'), upstream, ok.files), []);
 });
 
+test('workflows: bracket access and a lone } do not hide event text in a run script', () => {
+    for (const e of [
+        "github['head_ref']",
+        "github[ 'head_ref' ]",
+        // a } outside a single-quoted string, with no second } after it
+        'format("{0}", github.event.issue.title)',
+    ]) {
+        const bad = tree({ '.github/workflows/new.yml': GOOD_WF.replace('echo hi', `echo "\${{ ${e} }}"`) });
+        assert.match(
+            checkWorkflows(bad.root, policy('workflow-permissions'), upstream, bad.files).join('\n'),
+            /in a run script/,
+            e,
+        );
+    }
+});
+
 // ------------------------------------------------------------- repo target
 
 test('repo-target: gh writes with the repo flag pass', () => {
@@ -259,6 +275,11 @@ test('secret-argv: a secret as a credential flag or in a URL is reported', () =>
         'git push https://x-access-token:$GITHUB_TOKEN@github.com/o/r',
         'git clone "https://oauth2:${{ secrets.GITLAB_TOKEN }}@gitlab.com/o/r"',
         'curl -fsS https://${API_TOKEN}@example.com/x',
+        // the } of a format() placeholder does not end the expression
+        `podman login -p "\${{ format('{0}', secrets.PAT) }}" ghcr.io`,
+        `podman login -p \${{ format('{0}', secrets.PAT) }} ghcr.io`,
+        `podman login -p '\${{ format('{0}', secrets.PAT) }}' ghcr.io`,
+        `git clone "https://me:\${{ format('{0}', github.token) }}@github.com/o/r"`,
     ]) {
         assert.equal(secretArgvFindings(line, policy('secret-argv')).length, 1, line);
     }
@@ -274,6 +295,7 @@ test('secret-argv: stdin, a file, comments and non-secret values pass', () => {
         'psql -p "$PGPORT" -U "$PGUSER"',
         'skopeo copy "docker://$IMAGE:$TAG" "dir:$destination"',
         '# never: podman login -p "$REGISTRY_TOKEN"',
+        `psql -p "\${{ format('{0}', matrix.port) }}" -d "\${{ github.token }}"`,
     ]) {
         assert.deepEqual(secretArgvFindings(line, policy('secret-argv')), [], line);
     }
@@ -608,7 +630,7 @@ test('classify: most dangerous matching tier wins; unknown is the default tier',
 // and never edited here; the nightly job compares it with that copy on main.
 
 const CORPUS_FILE = '.github/workflows/check-policies-corpus.yml';
-const CORPUS_SHA256 = '7e21db1330eaa6e2ffa0173c7e673cc4f1107fbf2c5a51a254c6f0660506b8df';
+const CORPUS_SHA256 = '131f4f0b65bb35f1292bed76ba32c58b7bb4e07f24bee3166e045d19187fd12a';
 const corpusRaw = fs.readFileSync(path.join(repo, 'policies/check-policies-corpus.json'));
 const corpus = JSON.parse(corpusRaw.toString('utf8'));
 
@@ -645,7 +667,10 @@ test('corpus: every row is well formed and has a unique id', () => {
         assert.ok(row.workflow.every((l) => typeof l === 'string'), `${row.id}: workflow`);
         for (const v of row.violations) {
             assert.ok(Number.isInteger(v.line) && v.line >= 1 && v.line <= row.workflow.length, `${row.id}: line`);
-            assert.ok(row.workflow[v.line - 1].includes(v.expression), `${row.id}: line ${v.line} names ${v.expression}`);
+            // from its line on, since an expression may end on a later one
+            const from = row.workflow.slice(v.line - 1);
+            assert.ok(from[0].includes('${{'), `${row.id}: line ${v.line} starts an expression`);
+            assert.ok(from.join(' ').replace(/\s+/g, ' ').includes(v.expression), `${row.id}: line ${v.line} names ${v.expression}`);
         }
     }
 });

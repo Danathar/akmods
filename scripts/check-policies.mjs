@@ -182,16 +182,18 @@ export function checkRunExpressions(f, code, policy) {
             if (!isBlank(code[j]) && indentOf(code[j]) <= indent) break;
             body.push(code[j]);
         }
-        body.forEach((b, k) => {
-            for (const e of b.matchAll(/\$\{\{([^}]*)\}\}/g)) {
-                const norm = e[1].replace(/\[\s*(['"])(.*?)\1\s*\]/g, '.$2');
-                if (bad.test(norm)) {
-                    v.push(
-                        `${f}:${i + 1 + k}: \${{${e[1]}}} in a run script; pass it through env: and use "$VAR"`,
-                    );
-                }
+        // Read the script as one text: an expression may span lines, and a `}` in
+        // a quoted string (`format('{0}', ...)`) does not end it.
+        const script = body.join('\n');
+        for (const e of script.matchAll(/\$\{\{((?:'[^']*'|[^'}]|\}(?!\}))*)\}\}/g)) {
+            const norm = e[1].replace(/\[\s*(['"])(.*?)\1\s*\]/g, '.$2');
+            if (bad.test(norm)) {
+                const line = i + script.slice(0, e.index).split('\n').length;
+                v.push(
+                    `${f}:${line}: \${{${e[1].replace(/\s+/g, ' ')}}} in a run script; pass it through env: and use "$VAR"`,
+                );
             }
-        });
+        }
     }
     return v;
 }
