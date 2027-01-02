@@ -104,6 +104,133 @@
         "        run: echo \"Issue #${{ github.event.issue.number }}: $TITLE\""
       ],
       "violations": []
+    },
+    {
+      "id": "brace-in-format-string",
+      "class": "expression end",
+      "fixed": "Danathar/dns-failover#356",
+      "why": "the } of a format() placeholder is inside a quoted string and does not end the expression, so the title still reaches the shell",
+      "workflow": [
+        "name: check-policies-corpus",
+        "on:",
+        "  issues:",
+        "permissions:",
+        "  contents: read",
+        "jobs:",
+        "  a:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - run: echo \"${{ format('By {0}', github.event.issue.title) }}\""
+      ],
+      "violations": [
+        {
+          "line": 10,
+          "expression": "format('By {0}', github.event.issue.title)"
+        }
+      ]
+    },
+    {
+      "id": "expression-over-two-lines",
+      "class": "expression end",
+      "fixed": "Danathar/dns-failover#356",
+      "why": "GitHub reads an expression to its closing braces, even on a later line of the script; it is reported on the line where it starts, with line breaks and indentation as one space",
+      "workflow": [
+        "name: check-policies-corpus",
+        "on:",
+        "  issues:",
+        "permissions:",
+        "  contents: read",
+        "jobs:",
+        "  a:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - run: |",
+        "          echo start",
+        "          echo \"${{ github.event.issue.title ||",
+        "            'none' }}\""
+      ],
+      "violations": [
+        {
+          "line": 12,
+          "expression": "github.event.issue.title || 'none'"
+        }
+      ]
+    },
+    {
+      "id": "whole-event-as-json",
+      "class": "whole object",
+      "fixed": "Danathar/dns-failover#356",
+      "why": "toJSON(github.event) and toJSON(github) write every field of the event into the script, the issue title and body included",
+      "workflow": [
+        "name: check-policies-corpus",
+        "on:",
+        "  issues:",
+        "permissions:",
+        "  contents: read",
+        "jobs:",
+        "  a:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - run: |",
+        "          echo '${{ toJSON(github.event) }}'",
+        "          echo '${{ toJSON(github) }}'"
+      ],
+      "violations": [
+        {
+          "line": 11,
+          "expression": "toJSON(github.event)"
+        },
+        {
+          "line": 12,
+          "expression": "toJSON(github)"
+        }
+      ]
+    },
+    {
+      "id": "branch-ref",
+      "class": "branch name",
+      "fixed": "Danathar/dns-failover#356",
+      "why": "github.ref holds the branch name, as github.ref_name does, and a branch name may contain shell syntax",
+      "workflow": [
+        "name: check-policies-corpus",
+        "on:",
+        "  issues:",
+        "permissions:",
+        "  contents: read",
+        "jobs:",
+        "  a:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - run: echo \"${{ github.ref }}\""
+      ],
+      "violations": [
+        {
+          "line": 10,
+          "expression": "github.ref"
+        }
+      ]
+    },
+    {
+      "id": "allow-safe-formatted-values",
+      "class": "expression end",
+      "fixed": "Danathar/dns-failover#356",
+      "why": "the same spellings stay allowed for values nobody outside chooses: a number in format(), toJSON of job results, and the ref type",
+      "workflow": [
+        "name: check-policies-corpus",
+        "on:",
+        "  issues:",
+        "permissions:",
+        "  contents: read",
+        "jobs:",
+        "  a:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - run: |",
+        "          echo \"${{ format('#{0}', github.event.issue.number) }}\"",
+        "          echo '${{ toJSON(needs) }}'",
+        "          echo \"${{ github.ref_type }}\""
+      ],
+      "violations": []
     }
   ]
 }

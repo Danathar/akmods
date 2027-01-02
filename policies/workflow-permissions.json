@@ -10,5 +10,5 @@
     "requireTopLevelPermissions": true,
     "forbidTopLevelWrite": true,
     "pinPattern": "^[0-9a-f]{40}$",
-    "forbiddenRunExpressions": "\\bgithub\\.event\\.(?!(?:number|action|issue\\.number|pull_request\\.(?:number|head\\.sha|base\\.sha)|repository\\.(?:name|full_name|default_branch))(?![\\w.]))|\\bgithub\\.head_ref\\b|\\bgithub\\.ref_name\\b|\\binputs\\."
+    "forbiddenRunExpressions": "\\bgithub\\.event\\.(?!(?:number|action|issue\\.number|pull_request\\.(?:number|head\\.sha|base\\.sha)|repository\\.(?:name|full_name|default_branch))(?![\\w.]))|\\bgithub\\.head_ref\\b|\\bgithub\\.ref_name\\b|\\bgithub\\.ref(?!\\w)|\\btoJSON\\s*\\(\\s*github(?:\\.event)?\\s*\\)|\\binputs\\."
 }
