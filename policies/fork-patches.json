@@ -23,7 +23,7 @@
         {
             "id": "T6-git",
             "file": "build_files/prep/build-prep.sh",
-            "mustMatch": "^\\s+git\\s*$",
+            "mustMatch": "^RPMS_TO_INSTALL\\+=\\(\\n(?:[ \\t]+\\S.*\\n)*?[ \\t]+git[ \\t]*$",
             "message": "build-prep.sh must install git so main-flavor ZFS builds can apply patches (FORK-PATCHES.md T6)"
         },
         {
