@@ -440,6 +440,17 @@ test('fork-patches: a short key ID for the OpenZFS keys fails (T7)', () => {
     }
 });
 
+test('fork-patches: git only in the coreos/longterm list fails (T6)', () => {
+    const file = 'build_files/prep/build-prep.sh';
+    const real = fs.readFileSync(path.join(repo, file), 'utf8');
+    const reverted = real.replace(/^ {4}git\n/m, '');
+    assert.notEqual(reverted, real);
+    assert.match(reverted, /^ {8}git$/m, 'upstream still lists git for coreos/longterm');
+    const check = (text) => checkForkPatches(tree({ ...GOOD_PATCHES, [file]: text }).root, policy('fork-patches'));
+    assert.deepEqual(check(real), []);
+    assert.match(check(reverted).join('\n'), /T6-git missing/);
+});
+
 test('fork-patches: missing file fails', () => {
     const { root } = tree({});
     assert.equal(checkForkPatches(root, policy('fork-patches')).length, policy('fork-patches').rules.length);
